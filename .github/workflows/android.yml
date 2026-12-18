@@ -19,13 +19,22 @@ jobs:
       - run: npm ci
       - run: node tools/verify-kjv.mjs www/data/kjv.json
       - run: npx cap sync android
+      - name: Use the fixed test key, if one is set
+        env:
+          DEBUG_KS: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$DEBUG_KS" ]; then
+            mkdir -p ~/.android && echo "$DEBUG_KS" | base64 -d > ~/.android/debug.keystore
+            echo "Using the fixed test key."
+          else
+            echo "No fixed test key set; this build gets a new random key."
+          fi
       - name: Test APK
         working-directory: android
         run: ./gradlew assembleDebug
       - uses: actions/upload-artifact@v4
         with: { name: liwanag-bible-test-apk, path: android/app/build/outputs/apk/debug/*.apk }
       - name: Signed AAB for Google Play
-        if: ${{ env.KS != '' }}
         env:
           KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -33,6 +42,7 @@ jobs:
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         working-directory: android
         run: |
+          if [ -z "$KS" ]; then echo "No upload key set; skipping the Play build."; exit 0; fi
           echo "$KS" | base64 -d > upload.jks
           ./gradlew bundleRelease \
             -Pandroid.injected.signing.store.file=$PWD/upload.jks \

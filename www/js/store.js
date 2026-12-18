@@ -97,10 +97,22 @@ export function exportBackup() {
 export function importBackup(text) {
   const d = JSON.parse(text);
   if (!d || d.app !== 'liwanag-bible' || !Array.isArray(d.bookmarks) || !Array.isArray(d.highlights)) throw new Error('bad');
+  // Keep only well-formed entries, so a damaged or edited file can't break the app.
+  const ID = /^[\w|.-]{1,40}$/, TR = /^[\w.-]{1,40}$/, BOOK = /^[A-Z0-9]{2,4}$/, VS = /^[0-9a-z]{1,12}$/i;
+  const ok = (re, x) => typeof x === 'string' && re.test(x);
+  const int = x => Number.isInteger(x) && x >= 0 && x < 1e6;
+  const when = x => (Number.isFinite(x) && x > 0 && x <= Date.now() + 864e5) ? x : Date.now();
+  const COLORS = ['yellow', 'green', 'blue', 'pink', 'orange'];
+  const bms = d.bookmarks.filter(x => x && ok(TR, x.tr) && ok(BOOK, x.b) && int(x.c) && (int(x.v) || ok(VS, x.v)))
+    .map(x => ({ id: ok(ID, x.id) ? x.id : `${x.tr}|${x.b}|${x.c}|${x.v}`, tr: x.tr, b: x.b, c: x.c, v: x.v, at: when(x.at) }));
+  const hls = d.highlights.filter(x => x && ok(ID, x.id) && ok(TR, x.tr) && ok(BOOK, x.b) && int(x.c) && int(x.sv) && int(x.so) && int(x.ev) && int(x.eo)
+      && (x.sv < x.ev || (x.sv === x.ev && x.so < x.eo)) && COLORS.includes(x.color))
+    .map(x => ({ id: x.id, tr: x.tr, b: x.b, c: x.c, sv: x.sv, so: x.so, ev: x.ev, eo: x.eo, color: x.color, at: when(x.at) }));
+  if (!bms.length && !hls.length && (d.bookmarks.length || d.highlights.length)) throw new Error('bad');
   const seen = new Set(data.bookmarks.map(x => `${x.tr}|${x.b}|${x.c}|${x.v}`));
-  for (const x of d.bookmarks) if (!seen.has(`${x.tr}|${x.b}|${x.c}|${x.v}`)) data.bookmarks.push(x);
+  for (const x of bms) if (!seen.has(`${x.tr}|${x.b}|${x.c}|${x.v}`)) data.bookmarks.push(x);
   const ids = new Set(data.highlights.map(x => x.id));
-  for (const x of d.highlights) if (!ids.has(x.id)) data.highlights.push(x);
+  for (const x of hls) if (!ids.has(x.id)) data.highlights.push(x);
   saveNow();
 }
 

@@ -63,4 +63,18 @@ if (MODE === 'nospeech') {
   click([...w.document.querySelectorAll('#nav button')].find(b => /Settings/.test(b.textContent))); await sleep(1600);
   out('settings status:', $('#vstat')?.textContent.slice(0, 60));
 }
+// The pop-up from "Get more voices" must always close: X, Back, and a tap outside.
+{
+  const open = async () => { $('#voicehelp')?.remove(); click([...w.document.querySelectorAll('#nav button')].find(b => /Settings/.test(b.textContent))); await sleep(200); click($('#getv')); await sleep(300); return $('dialog[open]'); };
+  let dl = await open();
+  if (dl) { click(dl.querySelector('.dx')); await sleep(20); out('closes with X:', !$('dialog[open]')); }
+  else out('no pop-up from Get more voices (opened phone screen instead)');
+  dl = await open();
+  if (dl) {
+    if (listeners.backButton) listeners.backButton(); else w.document.dispatchEvent(new w.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await sleep(20); out('closes with Back:', !$('dialog[open]'));
+  }
+  dl = await open();
+  if (dl) { dl.dispatchEvent(new w.MouseEvent('click', { bubbles: true, clientX: 5, clientY: 5 })); await sleep(20); out('closes with tap outside:', !$('dialog[open]')); }
+}
 process.exit(0);

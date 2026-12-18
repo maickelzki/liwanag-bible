@@ -31,7 +31,7 @@ const P = {
   x: '<path d="M18 6 6 18M6 6l12 12"/>', trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15"/>',
   speaker: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
   text: '<path d="M4 7V5h10v2M9 5v14M7 19h4M14 12v-1h7v1M17.5 11v8M16 19h3"/>',
-  download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>', check: '<path d="M20 6 9 17l-5-5"/>', erase: '<path d="M18 6 6 18M6 6l12 12"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>', upload: '<path d="M12 15V3M7 8l5-5 5 5M5 21h14"/>', check: '<path d="M20 6 9 17l-5-5"/>', erase: '<path d="M18 6 6 18M6 6l12 12"/>',
 };
 const icon = (n, label = '') => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>${label ? `<span>${esc(label)}</span>` : ''}`;
 
@@ -86,6 +86,24 @@ async function shareText(text) {
   } catch (e) { if (e && (e.name === 'AbortError' || /cancel/i.test(e.message || ''))) return; }
   if (await copyText(text)) toast(t('copied'));
 }
+// Every pop-up gets a close (X) button, closes on a tap outside it, and closes with the phone's Back button.
+function openDialog(d) {
+  const x = document.createElement('button');
+  x.className = 'dx'; x.type = 'button'; x.value = 'close'; x.setAttribute('aria-label', t('close'));
+  x.innerHTML = icon('x');
+  d.prepend(x);
+  d.addEventListener('click', e => {
+    if (e.target !== d) return;
+    const r = d.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) closeDialog(d);
+  });
+  d.showModal();
+}
+function closeDialog(d) {
+  // Ask the pop-up to cancel, so it tidies up the same way as Escape.
+  const Ev = (d.ownerDocument.defaultView || window).Event;
+  if (d.dispatchEvent(new Ev('cancel', { cancelable: true }))) { if (d.open) d.close(); d.remove(); }
+}
 function confirmBox(msg, okLabel) {
   return new Promise(res => {
     const d = document.createElement('dialog');
@@ -93,7 +111,7 @@ function confirmBox(msg, okLabel) {
     document.body.appendChild(d);
     d.addEventListener('click', e => { const b = e.target.closest('button'); if (b) { d.close(); d.remove(); res(b.value === 'yes'); } });
     d.addEventListener('cancel', () => { d.remove(); res(false); });
-    d.showModal();
+    openDialog(d);
   });
 }
 
@@ -196,7 +214,7 @@ function renderRead() {
     if (S.isBookmarked(st.tr.id, b, c, n)) cls.push('bm');
     if (st.speak && st.speak.b === b && st.speak.c === c && st.speak.i === i) cls.push('speaking');
     const pm = paras.has(n) && i > 0 && st.tr.id === 'KJV' ? '<span class="pm" aria-hidden="true">¶</span>' : '';
-    h += `<span class="${cls.join(' ')}" data-i="${i}"><span class="n">${n}</span>${pm}<span class="tx">${verseHtml(text, i, ch.j && ch.j[n], hl)}</span> </span>`;
+    h += `<span class="${cls.join(' ')}" data-i="${i}"><span class="n">${esc(n)}</span>${pm}<span class="tx">${verseHtml(text, i, ch.j && ch.j[n], hl)}</span> </span>`;
   });
   h += `</article>`;
   const prev = nextPos(b, c, -1), next = nextPos(b, c, 1);
@@ -236,7 +254,7 @@ function verseHtml(text, i, jesus, hls) {
     let piece = esc(text.slice(s, e));
     if ((jesus || []).some(([a, b]) => s >= a && e <= b)) piece = `<span class="jw">${piece}</span>`;
     let color = null; for (const [a, b, c] of marks) if (s >= a && e <= b) color = c; // later wins
-    if (color) piece = `<mark class="hl ${color}">${piece}</mark>`;
+    if (color) piece = `<mark class="hl ${esc(color)}">${piece}</mark>`;
     out += piece;
   }
   return out;
@@ -394,7 +412,7 @@ function openBookPicker() {
   const draw = () => {
     const list = st.tr.books.filter(b => (tab === 'nt') === NT.has(b.id));
     return `${hasOT && hasNT ? `<div class="tabs" role="tablist"><button role="tab" data-tab="ot" aria-selected="${tab === 'ot'}">${esc(t('ot'))}</button><button role="tab" data-tab="nt" aria-selected="${tab === 'nt'}">${esc(t('nt'))}</button></div>` : '<div style="height:12px"></div>'}
-      <div class="books">${list.map(b => `<button data-book="${b.id}" class="${b.id === cur ? 'cur' : ''}">${esc(b.name)}</button>`).join('')}</div>`;
+      <div class="books">${list.map(b => `<button data-book="${esc(b.id)}" class="${b.id === cur ? 'cur' : ''}">${esc(b.name)}</button>`).join('')}</div>`;
   };
   const ov = overlay(t('books'), draw(), e => {
     const tb = e.target.closest('[data-tab]');
@@ -489,7 +507,7 @@ function voiceHelp(reason, tag) {
     if (b.value === 'get') { const opened = await TTS.getVoice(reason); if (opened === 'none') toast(t('voiceOpenSettings'), 6000); }
   });
   d.addEventListener('cancel', () => d.remove());
-  d.showModal();
+  openDialog(d);
 }
 async function startSpeaking(b, c, i = 0) {
   const tag = await ensureVoice();
@@ -669,9 +687,9 @@ function renderSaved() {
     h += `<div class="list">${mine.map(x => {
       const ch = chapterOf(x.b, x.c); const i = ch ? verseIdx(ch, x.v) : -1;
       const txt = i >= 0 ? ch.v[i] : '';
-      return `<div class="item"><div class="ref"><span>${esc(bookOf(x.b)?.name || x.b)} ${x.c}:${x.v}</span>
-        <button class="icon-btn" data-delbm="${x.id}" aria-label="${esc(t('removeBookmark'))}">${icon('trash')}</button></div>
-        ${i >= 0 ? `<button class="open" data-go="${x.b}|${x.c}|${i}"><div class="txt">${esc(txt)}</div></button>` : ''}
+      return `<div class="item"><div class="ref"><span>${esc(bookOf(x.b)?.name || x.b)} ${esc(x.c)}:${esc(x.v)}</span>
+        <button class="icon-btn" data-delbm="${esc(x.id)}" aria-label="${esc(t('removeBookmark'))}">${icon('trash')}</button></div>
+        ${i >= 0 ? `<button class="open" data-go="${esc(x.b)}|${esc(x.c)}|${i}"><div class="txt">${esc(txt)}</div></button>` : ''}
         <div class="meta">${new Date(x.at).toLocaleDateString(lang())}</div></div>`;
     }).join('')}</div>`;
   } else {
@@ -682,9 +700,9 @@ function renderSaved() {
       let txt = '';
       for (let i = x.sv; i <= x.ev && i < ch.v.length; i++) txt += (txt ? ' ' : '') + ch.v[i].slice(i === x.sv ? x.so : 0, i === x.ev ? x.eo : undefined);
       const a = verseNum(ch, x.sv), z = verseNum(ch, Math.min(x.ev, ch.v.length - 1));
-      return `<div class="item"><div class="ref"><i class="dot ${x.color}"></i><span>${esc(bookOf(x.b).name)} ${x.c}:${a}${z !== a ? '-' + z : ''}</span>
-        <button class="icon-btn" data-delhl="${x.id}" aria-label="${esc(t('clearColor'))}">${icon('trash')}</button></div>
-        <button class="open" data-go="${x.b}|${x.c}|${x.sv}"><div class="txt">${esc(txt.trim())}</div></button></div>`;
+      return `<div class="item"><div class="ref"><i class="dot ${esc(x.color)}"></i><span>${esc(bookOf(x.b)?.name || x.b)} ${esc(x.c)}:${esc(a)}${z !== a ? '-' + esc(z) : ''}</span>
+        <button class="icon-btn" data-delhl="${esc(x.id)}" aria-label="${esc(t('clearColor'))}">${icon('trash')}</button></div>
+        <button class="open" data-go="${esc(x.b)}|${esc(x.c)}|${esc(x.sv)}"><div class="txt">${esc(txt.trim())}</div></button></div>`;
     }).join('')}</div>`;
   }
   $('#view').innerHTML = h;
@@ -722,7 +740,7 @@ function drawLangSel() {
   for (const x of st.catalog) if (!langs.has(x.lang)) langs.set(x.lang, x.le && x.le !== x.ln ? `${x.ln} (${x.le})` : x.ln);
   const feat = FEATURED_LANGS.filter(l => langs.has(l));
   const rest = [...langs.keys()].filter(l => !feat.includes(l)).sort((a, b) => langs.get(a).localeCompare(langs.get(b)));
-  const opt = l => `<option value="${l}" ${st.bibleLang === l ? 'selected' : ''}>${esc(langs.get(l))}</option>`;
+  const opt = l => `<option value="${esc(l)}" ${st.bibleLang === l ? 'selected' : ''}>${esc(langs.get(l))}</option>`;
   $('#langsel').innerHTML = `<label class="small" for="bl">${esc(t('language'))}</label><br><select id="bl" style="width:100%">
     <option value="">${esc(t('allLanguages'))} (${st.catalog.length})</option>${feat.map(opt).join('')}<option disabled>──────</option>${rest.map(opt).join('')}</select>`;
   $('#bl').addEventListener('change', () => { st.bibleLang = $('#bl').value; st.bibleShown = 30; drawCatalog(); });
@@ -844,12 +862,13 @@ async function renderSettings() {
 
   <p class="section-h">${esc(t('backup'))}</p>
   <div class="set"><div class="row" style="gap:8px">
-    <button class="btn small" id="exp">${icon('copy', t('exportData'))}</button>
-    <button class="btn small" id="imp">${icon('download', t('importData'))}</button></div></div>
+    <button class="btn small" id="exp">${icon('download', t('exportData'))}</button>
+    <button class="btn small" id="imp">${icon('upload', t('importData'))}</button>
+    <button class="btn small" id="pasteimp">${icon('copy', t('pasteData'))}</button></div></div>
 
   <p class="section-h">${esc(t('about'))}</p>
   <div class="set" style="padding:12px 16px">
-    <p style="margin:0 0 8px"><b>Liwanag Bible</b> · ${esc(t('version'))} ${VERSION}</p>
+    <p style="margin:0 0 8px"><b>Liwanag Bible</b> · ${esc(t('version'))} <span id="appver">${VERSION}</span></p>
     <p class="small" style="margin:0 0 8px">${esc(t('privacy'))}</p>
     <p class="small" style="margin:0 0 4px"><b>${esc(t('licenses'))}</b></p>
     <ul class="small" style="margin:0;padding-left:20px">
@@ -860,6 +879,8 @@ async function renderSettings() {
     </ul>
   </div>`;
   $('#view').innerHTML = h;
+  // the installed app's real version number
+  if (isNative) { const A = plugin('App'); if (A && A.getInfo) A.getInfo().then(i => { const el = $('#appver'); if (el && i && i.version) el.textContent = i.version; }).catch(() => {}); }
   // is there a voice for this Bible's language?
   TTS.check(voiceLang()).then(r => {
     const el = $('#vstat'); if (!el) return;
@@ -905,23 +926,69 @@ document.addEventListener('click', async e => {
     if (TTS.platform === 'android' && r.reason !== 'noSpeech') { const opened = await TTS.getVoice(r.reason || 'noLang'); if (opened === 'none') toast(t('voiceOpenSettings'), 6000); }
     else voiceHelp(r.ok ? 'noLang' : r.reason, want);
   } else if (id === 'exp') {
-    if (await copyText(S.exportBackup())) toast(t('copied'));
+    await saveBackupFile();
   } else if (id === 'imp') {
-    const d = document.createElement('dialog');
-    d.innerHTML = `<label for="impta" style="font-weight:700">${esc(t('importData'))}</label><textarea id="impta"></textarea>
-      <div class="btns"><button class="btn small" value="no">${esc(t('cancel'))}</button><button class="btn small primary" value="yes">${esc(t('ok'))}</button></div>`;
-    document.body.appendChild(d); d.showModal();
-    d.addEventListener('click', ev => {
-      const b = ev.target.closest('button'); if (!b) return;
-      if (b.value === 'yes') { try { S.importBackup($('#impta', d).value); toast(t('importDone')); } catch { toast(t('importBad'), 3500); } }
-      d.close(); d.remove();
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = '.json,application/json,text/plain'; inp.hidden = true;
+    document.body.appendChild(inp);
+    inp.addEventListener('change', async () => {
+      const f = inp.files && inp.files[0]; inp.remove(); if (!f) return;
+      try { if (f.size > 20e6) throw new Error('big'); S.importBackup(await f.text()); toast(t('importDone')); }
+      catch { toast(t('importBad'), 3500); }
     });
+    inp.addEventListener('cancel', () => inp.remove());
+    inp.click();
+  } else if (id === 'pasteimp') {
+    pasteRestore();
   }
 });
 
-// ---------- Android back button ----------
+// Saves bookmarks and highlights as a file the person can keep or send to a new phone.
+async function saveBackupFile() {
+  const data = S.exportBackup();
+  const name = `liwanag-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  if (isNative) {
+    const FS = plugin('Filesystem'), Sh = plugin('Share');
+    try {
+      const r = await FS.writeFile({ path: name, data, directory: 'CACHE', encoding: 'utf8' });
+      await Sh.share({ title: name, files: [r.uri] });
+      return;
+    } catch (e) {
+      if (e && /cancel/i.test(e.message || '')) return;
+    }
+    if (await copyText(data)) toast(t('backupCopied'), 6000);
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }));
+  const a = document.createElement('a'); a.href = url; a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+// Restore from backup text that was copied earlier (when a file could not be saved).
+function pasteRestore() {
+  const d = document.createElement('dialog');
+  d.id = 'pastebackup';
+  d.innerHTML = `<h2 style="margin:0 0 10px;font-size:22px">${esc(t('pasteData'))}</h2>
+    <label for="pastetext" style="font-size:18px;display:block;margin-bottom:8px">${esc(t('pasteHint'))}</label>
+    <textarea id="pastetext" rows="6" style="width:100%;font-size:16px" spellcheck="false"></textarea>
+    <div class="btns"><button class="btn small" value="close">${esc(t('cancel'))}</button><button class="btn small primary" value="restore">${icon('check', t('restore'))}</button></div>`;
+  document.body.appendChild(d);
+  d.addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.value === 'restore') {
+      const text = d.querySelector('textarea').value.trim();
+      try { if (text.length > 20e6) throw new Error('big'); S.importBackup(text); toast(t('importDone')); }
+      catch { toast(t('importBad'), 3500); return; }
+    }
+    d.close(); d.remove();
+  });
+  d.addEventListener('cancel', () => d.remove());
+  openDialog(d);
+}
+
 function handleBack() {
-  if ($('dialog[open]')) return true;
+  const dlg = $('dialog[open]'); if (dlg) { closeDialog(dlg); return true; }
   if ($('#layer').innerHTML) { closeLayer(); return true; }
   if (st.sel.size) { st.sel.clear(); renderRead(); return true; }
   if (st.view !== 'read') { go('read'); return true; }
