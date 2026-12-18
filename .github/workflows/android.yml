@@ -15,7 +15,7 @@ jobs:
         with: { node-version: 24 }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 21 }
-      - uses: android-actions/setup-android@v3
+      # The GitHub runner already has the Android SDK; Gradle fetches any missing parts.
       - run: npm ci
       - run: node tools/verify-kjv.mjs www/data/kjv.json
       - run: npx cap sync android
