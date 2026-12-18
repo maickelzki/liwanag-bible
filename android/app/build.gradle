@@ -24,7 +24,20 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // TEST ONLY key, kept in the repo so every test APK installs over the last one.
+    // It is NOT the Google Play / App Store key; the store build is signed separately.
+    signingConfigs {
+        testOnly {
+            storeFile file('test-signing/test.keystore')
+            storePassword 'android'
+            keyAlias 'liwanagtest'
+            keyPassword 'android'
+        }
+    }
     buildTypes {
+        debug {
+            signingConfig signingConfigs.testOnly
+        }
         release {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'

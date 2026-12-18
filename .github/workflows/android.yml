@@ -1,5 +1,5 @@
 name: Android build
-# Builds a test APK on every push. With the signing secrets set, it also builds the signed
+# Builds a test APK on every push, signed with the test-only key in android/app/test-signing. With the signing secrets set, it also builds the signed
 # AAB that Google Play needs. Secrets (Settings > Secrets and variables > Actions):
 #   ANDROID_KEYSTORE_BASE64   the upload keystore file, base64-encoded
 #   ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
@@ -19,16 +19,6 @@ jobs:
       - run: npm ci
       - run: node tools/verify-kjv.mjs www/data/kjv.json
       - run: npx cap sync android
-      - name: Use the fixed test key, if one is set
-        env:
-          DEBUG_KS: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
-        run: |
-          if [ -n "$DEBUG_KS" ]; then
-            mkdir -p ~/.android && echo "$DEBUG_KS" | base64 -d > ~/.android/debug.keystore
-            echo "Using the fixed test key."
-          else
-            echo "No fixed test key set; this build gets a new random key."
-          fi
       - name: Test APK
         working-directory: android
         run: ./gradlew assembleDebug

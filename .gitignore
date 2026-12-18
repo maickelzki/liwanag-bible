@@ -11,3 +11,4 @@ android/app/src/main/assets/public/
 android/capacitor-cordova-android-plugins/
 ios/App/App/public/
 .DS_Store
+!android/app/test-signing/test.keystore
