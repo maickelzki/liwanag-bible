@@ -1,0 +1,139 @@
+// Voice narrator. In the phone app it uses the phone's own text-to-speech engine
+// (works offline once the phone has the voice). In a browser it uses the Web Speech API.
+
+const cap = window.Capacitor;
+const isNative = !!(cap && cap.isNativePlatform && cap.isNativePlatform());
+let native = null;
+if (isNative) {
+  try { native = cap.registerPlugin ? cap.registerPlugin('TextToSpeech') : cap.Plugins.TextToSpeech; } catch { native = cap.Plugins && cap.Plugins.TextToSpeech; }
+}
+const web = !isNative && 'speechSynthesis' in window ? window.speechSynthesis : null;
+
+export const available = !!(native || web);
+export const platform = cap && cap.getPlatform ? cap.getPlatform() : 'web';
+let setup = null;
+if (isNative && platform === 'android') { try { setup = cap.registerPlugin('VoiceSetup'); } catch {} }
+const wait = ms => new Promise(r => setTimeout(r, ms));
+
+// ISO 639-3 (used by the Bible catalog) -> BCP-47 for voices
+const MAP = {
+  eng: 'en-US', tgl: 'fil-PH', fil: 'fil-PH', ceb: 'fil-PH', ilo: 'fil-PH', hil: 'fil-PH', spa: 'es-ES', por: 'pt-BR', fra: 'fr-FR',
+  deu: 'de-DE', ita: 'it-IT', nld: 'nl-NL', cmn: 'zh-CN', zho: 'zh-CN', yue: 'zh-HK', kor: 'ko-KR', jpn: 'ja-JP', vie: 'vi-VN',
+  ind: 'id-ID', msa: 'ms-MY', zsm: 'ms-MY', tha: 'th-TH', hin: 'hi-IN', ben: 'bn-IN', tam: 'ta-IN', tel: 'te-IN', urd: 'ur-PK',
+  arb: 'ar-SA', ara: 'ar-SA', heb: 'he-IL', hbo: 'he-IL', grc: 'el-GR', ell: 'el-GR', rus: 'ru-RU', ukr: 'uk-UA', pol: 'pl-PL',
+  ces: 'cs-CZ', slk: 'sk-SK', ron: 'ro-RO', hun: 'hu-HU', tur: 'tr-TR', swe: 'sv-SE', nor: 'nb-NO', nob: 'nb-NO', dan: 'da-DK',
+  fin: 'fi-FI', swh: 'sw-KE', swa: 'sw-KE', afr: 'af-ZA', amh: 'am-ET', pes: 'fa-IR', fas: 'fa-IR', mya: 'my-MM', khm: 'km-KH',
+};
+export function bcp47(iso3) { return MAP[iso3] || (iso3 && iso3.length === 2 ? iso3 : 'en-US'); }
+
+let voicesCache = null;
+export function resetVoices() { voicesCache = null; }
+export async function voices() {
+  if (voicesCache) return voicesCache;
+  if (native) {
+    try { const r = await native.getSupportedVoices(); voicesCache = (r.voices || []).map((v, i) => ({ id: String(i), name: v.name, lang: v.lang })); }
+    catch { voicesCache = []; }
+  } else if (web) {
+    let list = web.getVoices();
+    if (!list.length) await new Promise(r => { const t = setTimeout(r, 1200); web.onvoiceschanged = () => { clearTimeout(t); r(); }; });
+    list = web.getVoices();
+    voicesCache = list.map(v => ({ id: v.voiceURI, name: v.name, lang: v.lang }));
+  } else voicesCache = [];
+  return voicesCache;
+}
+export function voicesFor(all, langTag) {
+  const base = langTag.split('-')[0].toLowerCase();
+  const alt = base === 'fil' ? ['fil', 'tl'] : [base];
+  return all.filter(v => alt.includes(String(v.lang).toLowerCase().replace('_', '-').split('-')[0]));
+}
+
+// Split long text so browsers don't stop mid-sentence (Chrome cuts off long utterances).
+export function chunks(text, max = 180) {
+  if (text.length <= max) return [text];
+  const out = [];
+  let rest = text;
+  while (rest.length > max) {
+    let cut = -1;
+    for (const re of [/[.;:?!]\s/g, /,\s/g, /\s/g]) {
+      let m; re.lastIndex = 0;
+      while ((m = re.exec(rest)) && m.index < max) cut = m.index + 1;
+      if (cut > 40) break;
+    }
+    if (cut <= 0) cut = max;
+    out.push(rest.slice(0, cut).trim());
+    rest = rest.slice(cut).trim();
+  }
+  if (rest) out.push(rest);
+  return out;
+}
+
+let token = 0;
+export async function stop() {
+  token++;
+  try { if (native) await native.stop(); else if (web) web.cancel(); } catch {}
+}
+
+// Speak one piece of text; resolves when finished (or rejects with 'stopped').
+export async function speak(text, { lang = 'en-US', rate = 1, voice = '' } = {}) {
+  const my = ++token;
+  for (const part of chunks(text)) {
+    if (my !== token) throw new Error('stopped');
+    if (native) {
+      const opts = { text: part, lang, rate, pitch: 1, volume: 1, category: 'playback', queueStrategy: 0 };
+      if (voice !== '') opts.voice = Number(voice);
+      await native.speak(opts);
+    } else if (web) {
+      await new Promise((res, rej) => {
+        const u = new SpeechSynthesisUtterance(part);
+        u.lang = lang; u.rate = rate;
+        if (voice) { const v = web.getVoices().find(x => x.voiceURI === voice); if (v) u.voice = v; }
+        u.onend = res; u.onerror = e => (e.error === 'interrupted' || e.error === 'canceled' ? rej(new Error('stopped')) : res());
+        web.speak(u);
+      });
+    } else throw new Error('no tts');
+  }
+  if (my !== token) throw new Error('stopped');
+}
+
+
+// Is there a voice that can read this language? Returns
+// { ok: true } or { ok: false, reason: 'noSpeech' | 'noEngine' | 'noLang' }.
+export async function check(lang) {
+  if (!native && !web) return { ok: false, reason: 'noSpeech' };
+  if (native) {
+    const tags = [lang, lang.split('-')[0]];
+    if (lang.startsWith('fil')) tags.push('tl-PH', 'tl');
+    // The phone's speech engine starts up in the background; give it a moment.
+    for (let tries = 0; tries < 6; tries++) {
+      try {
+        for (const tag of tags) {
+          const r = await native.isLanguageSupported({ lang: tag });
+          if (r && r.supported) return { ok: true, lang: tag };
+        }
+        // The engine answered: it has no voice for this language. Make sure an engine exists.
+        if (setup) {
+          try { const s = await setup.status(); if (!s.engines || !s.engines.length) return { ok: false, reason: 'noEngine' }; } catch {}
+        }
+        return { ok: false, reason: 'noLang' };
+      } catch { await wait(400); }
+    }
+    if (setup) {
+      try { const s = await setup.status(); if (!s.engines || !s.engines.length) return { ok: false, reason: 'noEngine' }; } catch {}
+    }
+    return { ok: false, reason: 'noLang' };
+  }
+  const all = await voices();
+  if (!all.length) return { ok: false, reason: 'noSpeech' };
+  return voicesFor(all, lang).length ? { ok: true, lang } : { ok: false, reason: 'noLang' };
+}
+
+// Opens the place where the user downloads a voice. Returns what opened:
+// 'install' | 'ttsSettings' | 'accessibility' | 'store' | 'none'.
+export async function getVoice(reason) {
+  if (!setup) return 'none';
+  try {
+    if (reason === 'noEngine') { const r = await setup.openEngineStore(); return r && r.opened ? 'store' : 'none'; }
+    const r = await setup.openVoiceInstall();
+    return (r && r.opened) || 'none';
+  } catch { return 'none'; }
+}

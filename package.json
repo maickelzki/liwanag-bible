@@ -1,0 +1,28 @@
+{
+  "name": "bible-app",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "@capacitor-community/text-to-speech": "^9.0.0",
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/app": "^9.0.2",
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/ios": "^9.2.0",
+    "@capacitor/share": "^9.0.2",
+    "@capacitor/splash-screen": "^9.0.2",
+    "@fontsource/atkinson-hyperlegible": "^5.3.1",
+    "@fontsource/literata": "^5.3.1"
+  },
+  "type": "module",
+  "devDependencies": {
+    "@capacitor/assets": "^4.0.0"
+  }
+}

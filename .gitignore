@@ -1,0 +1,13 @@
+node_modules/
+android/app/build/
+android/.gradle/
+android/build/
+ios/App/build/
+ios/App/Pods/
+*.jks
+*.keystore
+local.properties
+android/app/src/main/assets/public/
+android/capacitor-cordova-android-plugins/
+ios/App/App/public/
+.DS_Store

@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Liwanag Bible</string>
+    <string name="title_activity_main">Liwanag Bible</string>
+    <string name="package_name">com.liwanagbible.app</string>
+    <string name="custom_url_scheme">com.liwanagbible.app</string>
+</resources>

@@ -1,0 +1,23 @@
+name: iOS build
+# Checks that the iPhone app compiles (no Apple account needed).
+# Uploading to the App Store needs an Apple Developer account; the simplest way is to open
+# ios/App/App.xcodeproj on a Mac in Xcode and use Product > Archive, or to add App Store
+# Connect API keys here later.
+# Runs only when started by hand (Actions > iOS build > Run workflow), because Mac build
+# minutes cost more on private repositories.
+on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: npm ci
+      - run: npx cap sync ios
+      - name: Build for the iPhone simulator
+        run: |
+          xcodebuild -project ios/App/App.xcodeproj -scheme App -configuration Debug \
+            -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO build

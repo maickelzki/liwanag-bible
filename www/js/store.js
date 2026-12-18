@@ -1,0 +1,141 @@
+// Saved data: settings, bookmarks and highlights in localStorage (small),
+// downloaded Bibles in IndexedDB (large). Everything stays on the device.
+
+const KEY = 'liwanag.v1';
+
+const DEFAULTS = {
+  lang: null,            // app language; null = guess from phone
+  theme: 'auto',         // auto | light | sepia | dark
+  size: 24,              // letter size in px
+  font: 'serif',         // serif | sans
+  spacing: 1.7,          // line height
+  redLetters: true,
+  verseNumbers: true,
+  rate: 1,               // narrator speed
+  voice: '',             // voice name or index, '' = default
+  autoNext: true,
+  keepAwake: false,
+  tr: 'KJV',             // current translation id
+  pos: { b: 'GEN', c: 1 },
+};
+
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) return JSON.parse(raw);
+  } catch {}
+  return {};
+}
+
+const data = load();
+data.settings = { ...DEFAULTS, ...(data.settings || {}) };
+data.bookmarks = data.bookmarks || [];   // {id, tr, b, c, v, at}
+data.highlights = data.highlights || []; // {id, tr, b, c, sv, so, ev, eo, color, at}
+data.installed = data.installed || [];   // [{id, name, short, lang, license, size}]
+
+let timer = null;
+function save() {
+  clearTimeout(timer);
+  timer = setTimeout(() => {
+    try { localStorage.setItem(KEY, JSON.stringify(data)); } catch (e) { console.warn('save failed', e); }
+  }, 150);
+}
+export function saveNow() { clearTimeout(timer); try { localStorage.setItem(KEY, JSON.stringify(data)); } catch {} }
+window.addEventListener('pagehide', saveNow);
+document.addEventListener('visibilitychange', () => { if (document.hidden) saveNow(); });
+
+export const settings = new Proxy(data.settings, {
+  set(o, k, v) { o[k] = v; save(); return true; },
+});
+
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+// ---------- bookmarks ----------
+export function bookmarks() { return data.bookmarks; }
+export function isBookmarked(tr, b, c, v) { return data.bookmarks.some(x => x.b === b && x.c === c && x.v === v); }
+export function toggleBookmark(tr, b, c, verses) {
+  const all = verses.every(v => isBookmarked(tr, b, c, v));
+  if (all) data.bookmarks = data.bookmarks.filter(x => !(x.b === b && x.c === c && verses.includes(x.v)));
+  else for (const v of verses) if (!isBookmarked(tr, b, c, v)) data.bookmarks.push({ id: uid(), tr, b, c, v, at: Date.now() });
+  save();
+  return !all;
+}
+export function removeBookmark(id) { data.bookmarks = data.bookmarks.filter(x => x.id !== id); save(); }
+
+// ---------- highlights ----------
+// A highlight covers from (sv, so) to (ev, eo): verse number and character offset in that verse.
+// eo is exclusive. A whole-verse highlight uses so = 0 and eo = verse length.
+export function highlightsFor(tr, b, c) { return data.highlights.filter(h => h.tr === tr && h.b === b && h.c === c); }
+export function allHighlights() { return data.highlights; }
+
+// Paint a range. Existing highlights in the range are cut so the new color wins; color null erases.
+export function paint(tr, b, c, sv, so, ev, eo, color) {
+  const cmp = (v1, o1, v2, o2) => (v1 - v2) || (o1 - o2);
+  const out = [];
+  for (const h of data.highlights) {
+    if (h.tr !== tr || h.b !== b || h.c !== c) { out.push(h); continue; }
+    const overlaps = cmp(h.sv, h.so, ev, eo) < 0 && cmp(sv, so, h.ev, h.eo) < 0;
+    if (!overlaps) { out.push(h); continue; }
+    if (cmp(h.sv, h.so, sv, so) < 0) out.push({ ...h, id: uid(), ev: sv, eo: so });
+    if (cmp(ev, eo, h.ev, h.eo) < 0) out.push({ ...h, id: uid(), sv: ev, so: eo });
+  }
+  if (color) out.push({ id: uid(), tr, b, c, sv, so, ev, eo, color, at: Date.now() });
+  data.highlights = out.filter(h => h.tr !== tr || h.b !== b || h.c !== c || cmp(h.sv, h.so, h.ev, h.eo) < 0);
+  save();
+}
+export function removeHighlight(id) { data.highlights = data.highlights.filter(x => x.id !== id); save(); }
+
+// ---------- installed Bibles ----------
+export function installedList() { return data.installed; }
+export function addInstalled(meta) { data.installed = data.installed.filter(x => x.id !== meta.id).concat(meta); save(); }
+export function removeInstalled(id) { data.installed = data.installed.filter(x => x.id !== id); save(); }
+
+// ---------- backup ----------
+export function exportBackup() {
+  return JSON.stringify({ app: 'liwanag-bible', v: 1, bookmarks: data.bookmarks, highlights: data.highlights });
+}
+export function importBackup(text) {
+  const d = JSON.parse(text);
+  if (!d || d.app !== 'liwanag-bible' || !Array.isArray(d.bookmarks) || !Array.isArray(d.highlights)) throw new Error('bad');
+  const seen = new Set(data.bookmarks.map(x => `${x.tr}|${x.b}|${x.c}|${x.v}`));
+  for (const x of d.bookmarks) if (!seen.has(`${x.tr}|${x.b}|${x.c}|${x.v}`)) data.bookmarks.push(x);
+  const ids = new Set(data.highlights.map(x => x.id));
+  for (const x of d.highlights) if (!ids.has(x.id)) data.highlights.push(x);
+  saveNow();
+}
+
+// ---------- IndexedDB for downloaded texts ----------
+let dbp = null;
+function db() {
+  if (!dbp) dbp = new Promise((res, rej) => {
+    if (!('indexedDB' in window)) return rej(new Error('no indexedDB'));
+    const r = indexedDB.open('liwanag-bibles', 1);
+    r.onupgradeneeded = () => r.result.createObjectStore('bibles');
+    r.onsuccess = () => res(r.result);
+    r.onerror = () => rej(r.error);
+  });
+  return dbp;
+}
+export async function putBible(id, tr) {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const tx = d.transaction('bibles', 'readwrite');
+    tx.objectStore('bibles').put(tr, id);
+    tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+  });
+}
+export async function getBible(id) {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const r = d.transaction('bibles').objectStore('bibles').get(id);
+    r.onsuccess = () => res(r.result || null); r.onerror = () => rej(r.error);
+  });
+}
+export async function deleteBible(id) {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const tx = d.transaction('bibles', 'readwrite');
+    tx.objectStore('bibles').delete(id);
+    tx.oncomplete = res; tx.onerror = () => rej(tx.error);
+  });
+}

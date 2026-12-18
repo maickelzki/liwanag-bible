@@ -1,0 +1,12 @@
+{
+  "appId": "com.liwanagbible.app",
+  "appName": "Liwanag Bible",
+  "webDir": "www",
+  "android": { "backgroundColor": "#fbf8f1" },
+  "ios": { "backgroundColor": "#fbf8f1", "contentInset": "never" },
+  "plugins": {
+    "SplashScreen": { "launchShowDuration": 600, "launchAutoHide": true, "backgroundColor": "#7a1f2b", "showSpinner": false },
+    "SystemBars": { "insetsHandling": "native", "initialViewportFitValueHint": "cover" },
+    "CapacitorHttp": { "enabled": false }
+  }
+}

@@ -1,0 +1,956 @@
+import { t, setLang, lang, guessLang, LANGS } from './i18n.js';
+import * as S from './store.js';
+import * as TTS from './tts.js';
+import { convertComplete, countVerses } from './convert.js';
+
+const VERSION = '1.0.0';
+const API = 'https://bible.helloao.org/api';
+const COLORS = ['yellow', 'green', 'blue', 'pink', 'orange'];
+const NT = new Set(['MAT', 'MRK', 'LUK', 'JHN', 'ACT', 'ROM', '1CO', '2CO', 'GAL', 'EPH', 'PHP', 'COL', '1TH', '2TH', '1TI', '2TI', 'TIT', 'PHM', 'HEB', 'JAS', '1PE', '2PE', '1JN', '2JN', '3JN', 'JUD', 'REV']);
+const cap = window.Capacitor;
+const isNative = !!(cap && cap.isNativePlatform && cap.isNativePlatform());
+const plugin = name => { try { return cap && (cap.Plugins[name] || (cap.registerPlugin && cap.registerPlugin(name))); } catch { return null; } };
+
+const set = S.settings;
+const $ = (sel, el = document) => el.querySelector(sel);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+// ---------- icons ----------
+const P = {
+  book: '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
+  bookmark: '<path d="M6 3h12v18l-6-4-6 4z"/>',
+  library: '<path d="M4 3v18M9 3v18M14 4l5 16M3 21h18"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
+  left: '<path d="m15 18-6-6 6-6"/>', right: '<path d="m9 18 6-6-6-6"/>', down: '<path d="m6 9 6 6 6-6"/>',
+  play: '<path d="M7 4v16l13-8z" fill="currentColor"/>', pause: '<path d="M7 4h3v16H7zM14 4h3v16h-3z" fill="currentColor"/>',
+  stop: '<rect x="6" y="6" width="12" height="12" rx="1" fill="currentColor"/>',
+  prev: '<path d="M18 5v14L8 12zM6 5v14"/>', next: '<path d="M6 5v14l10-7zM18 5v14"/>',
+  copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/>',
+  share: '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>', trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15"/>',
+  speaker: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
+  text: '<path d="M4 7V5h10v2M9 5v14M7 19h4M14 12v-1h7v1M17.5 11v8M16 19h3"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>', check: '<path d="M20 6 9 17l-5-5"/>', erase: '<path d="M18 6 6 18M6 6l12 12"/>',
+};
+const icon = (n, label = '') => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>${label ? `<span>${esc(label)}</span>` : ''}`;
+
+// ---------- state ----------
+const st = {
+  view: 'read', tr: null, catalog: null,
+  sel: new Set(),           // selected verse indexes in the current chapter
+  speak: null,              // {b, c, i, playing}
+  searchQ: '', searchScope: 'all', searchRes: null, searchShown: 40,
+  savedTab: 'bm', bibleQ: '', bibleLang: '', bibleShown: 30, downloading: {},
+  flash: null,
+};
+const translations = new Map(); // id -> translation object (loaded)
+
+// ---------- helpers ----------
+function toast(msg, ms = 2200) {
+  document.querySelectorAll('.toast').forEach(e => e.remove());
+  const el = document.createElement('div');
+  el.className = 'toast'; el.setAttribute('role', 'status'); el.textContent = msg;
+  document.body.appendChild(el);
+  setTimeout(() => el.remove(), ms);
+}
+function applyTheme() {
+  let th = set.theme;
+  if (th === 'auto') th = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  document.documentElement.setAttribute('data-theme', th);
+  const bg = getComputedStyle(document.documentElement).getPropertyValue('--paper').trim();
+  const meta = $('meta[name="theme-color"]'); if (meta) meta.content = bg;
+  const bars = isNative && plugin('SystemBars');
+  if (bars && bars.setStyle) try { Promise.resolve(bars.setStyle({ style: th === 'dark' ? 'DARK' : 'LIGHT' })).catch(() => {}); } catch {}
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => set.theme === 'auto' && applyTheme());
+function applyReading() {
+  const r = document.documentElement.style;
+  r.setProperty('--read-size', set.size + 'px');
+  r.setProperty('--read-lh', set.spacing);
+  r.setProperty('--read-font', set.font === 'sans' ? 'var(--ui)' : 'var(--serif)');
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  let ok = false; try { ok = document.execCommand('copy'); } catch {}
+  ta.remove(); return ok;
+}
+async function shareText(text) {
+  const sh = isNative && plugin('Share');
+  try {
+    if (sh) { await sh.share({ text }); return; }
+    if (navigator.share) { await navigator.share({ text }); return; }
+  } catch (e) { if (e && (e.name === 'AbortError' || /cancel/i.test(e.message || ''))) return; }
+  if (await copyText(text)) toast(t('copied'));
+}
+function confirmBox(msg, okLabel) {
+  return new Promise(res => {
+    const d = document.createElement('dialog');
+    d.innerHTML = `<p style="font-size:18px;margin:0">${esc(msg)}</p><div class="btns"><button class="btn small" value="no">${esc(t('cancel'))}</button><button class="btn small primary" value="yes">${esc(okLabel || t('ok'))}</button></div>`;
+    document.body.appendChild(d);
+    d.addEventListener('click', e => { const b = e.target.closest('button'); if (b) { d.close(); d.remove(); res(b.value === 'yes'); } });
+    d.addEventListener('cancel', () => { d.remove(); res(false); });
+    d.showModal();
+  });
+}
+
+// ---------- Bibles ----------
+const BUILTIN = { id: 'KJV', name: 'King James Version', short: 'KJV', lang: 'eng', builtIn: true };
+function installed() { return [BUILTIN, ...S.installedList()]; }
+async function loadTranslation(id) {
+  if (translations.has(id)) return translations.get(id);
+  let tr = null;
+  if (id === 'KJV') {
+    const r = await fetch('data/kjv.json');
+    if (!r.ok) throw new Error('kjv ' + r.status);
+    tr = await r.json();
+  } else {
+    tr = await S.getBible(id);
+  }
+  if (!tr) throw new Error('missing ' + id);
+  translations.set(id, tr);
+  return tr;
+}
+async function useTranslation(id) {
+  try { st.tr = await loadTranslation(id); }
+  catch { st.tr = await loadTranslation('KJV'); id = 'KJV'; }
+  set.tr = id;
+  // keep the position if the book exists here
+  if (!bookOf(set.pos.b)) set.pos = { b: st.tr.books[0].id, c: 1 };
+  else if (set.pos.c > bookOf(set.pos.b).ch.length) set.pos = { b: set.pos.b, c: 1 };
+}
+const bookOf = id => st.tr && st.tr.books.find(b => b.id === id);
+const chapterOf = (b, c) => { const bk = bookOf(b); return bk && bk.ch[c - 1]; };
+const verseNum = (ch, i) => (ch.n ? ch.n[i] : i + 1);
+const verseIdx = (ch, n) => (ch.n ? ch.n.indexOf(n) : n - 1);
+function refLabel(b, c, nums) {
+  const bk = bookOf(b); const name = bk ? bk.name : b;
+  if (!nums || !nums.length) return `${name} ${c}`;
+  const sorted = [...nums].sort((a, b) => a - b);
+  const parts = []; let s = sorted[0], p = s;
+  for (const n of sorted.slice(1).concat([null])) {
+    if (n === p + 1) { p = n; continue; }
+    parts.push(s === p ? `${s}` : `${s}-${p}`); s = p = n;
+  }
+  return `${name} ${c}:${parts.join(', ')}`;
+}
+function nextPos(b, c, dir) {
+  const books = st.tr.books; let bi = books.findIndex(x => x.id === b);
+  c += dir;
+  if (c < 1) { bi--; if (bi < 0) return null; return { b: books[bi].id, c: books[bi].ch.length }; }
+  if (c > books[bi].ch.length) { bi++; if (bi >= books.length) return null; return { b: books[bi].id, c: 1 }; }
+  return { b, c };
+}
+
+// ---------- navigation ----------
+const NAV = [['read', 'book'], ['search', 'search'], ['saved', 'bookmark'], ['bibles', 'library'], ['settings', 'settings']];
+function renderNav() {
+  $('#nav').innerHTML = NAV.map(([v, ic]) =>
+    `<button data-nav="${v}" ${st.view === v ? 'aria-current="page"' : ''}>${icon(ic)}<span>${esc(t(v))}</span></button>`).join('');
+}
+function go(view, opts = {}) {
+  closeLayer();
+  st.view = view;
+  if (view !== 'read') st.sel.clear();
+  render();
+  if (!opts.keepScroll) window.scrollTo(0, 0);
+}
+document.addEventListener('click', e => {
+  const n = e.target.closest('[data-nav]');
+  if (n) go(n.dataset.nav);
+});
+
+function render() {
+  renderNav();
+  const v = st.view;
+  if (v === 'read') renderRead();
+  else if (v === 'search') renderSearch();
+  else if (v === 'saved') renderSaved();
+  else if (v === 'bibles') renderBibles();
+  else renderSettings();
+  renderPlayer();
+}
+
+// ---------- reader ----------
+function renderRead() {
+  const { b, c } = set.pos;
+  const bk = bookOf(b), ch = chapterOf(b, c);
+  $('#top').innerHTML = `
+    <button class="pill ref-btn" id="pick" aria-label="${esc(t('books'))}"><span class="t">${esc(bk.name)} ${c}</span>${icon('down')}</button>
+    <button class="pill" id="trpick" aria-label="${esc(t('bibles'))}"><span class="t">${esc(st.tr.short || st.tr.id)}</span></button>
+    <button class="icon-btn" id="aa" aria-label="${esc(t('textSize'))}">${icon('text')}</button>`;
+  const hl = S.highlightsFor(st.tr.id, b, c);
+  let h = `<article class="chapter ${set.redLetters ? 'red' : ''} ${set.verseNumbers ? '' : 'no-nums'}" dir="${esc(st.tr.dir || 'ltr')}" lang="${esc(langTag(st.tr.lang))}" id="chapter">`;
+  h += `<h2 class="ch-title"><span class="bk">${esc(bk.name)}</span><span class="no">${c}</span></h2>`;
+  if (ch.s) h += `<p class="ch-sub">${esc(ch.s)}</p>`;
+  const paras = new Set(ch.p || []);
+  ch.v.forEach((text, i) => {
+    const n = verseNum(ch, i);
+    if (ch.h && ch.h[n]) h += `<h3 class="ch-head">${esc(ch.h[n])}</h3>`;
+    const cls = ['v'];
+    if (paras.has(n) && i > 0) cls.push('para');
+    if (st.sel.has(i)) cls.push('sel');
+    if (S.isBookmarked(st.tr.id, b, c, n)) cls.push('bm');
+    if (st.speak && st.speak.b === b && st.speak.c === c && st.speak.i === i) cls.push('speaking');
+    const pm = paras.has(n) && i > 0 && st.tr.id === 'KJV' ? '<span class="pm" aria-hidden="true">¶</span>' : '';
+    h += `<span class="${cls.join(' ')}" data-i="${i}"><span class="n">${n}</span>${pm}<span class="tx">${verseHtml(text, i, ch.j && ch.j[n], hl)}</span> </span>`;
+  });
+  h += `</article>`;
+  const prev = nextPos(b, c, -1), next = nextPos(b, c, 1);
+  h += `<div class="ch-nav">
+    <button class="btn" id="prevch" ${prev ? '' : 'disabled'} aria-label="${esc(t('prev'))}">${icon('left')}<span>${prev ? esc(shortRef(prev)) : ''}</span></button>
+    <button class="btn" id="nextch" ${next ? '' : 'disabled'} aria-label="${esc(t('next'))}"><span>${next ? esc(shortRef(next)) : ''}</span>${icon('right')}</button></div>`;
+  if (!S.highlightsFor(st.tr.id, b, c).length && !S.bookmarks().length) h += `<p class="hint">${esc(t('tapHint'))}</p>`;
+  h += `<p class="lic">${esc(st.tr.name)}${st.tr.license && st.tr.license.publicDomain ? ' · Public domain' : ''}</p>`;
+  $('#view').innerHTML = h;
+  if (st.flash != null) {
+    const el = $(`.v[data-i="${st.flash}"]`);
+    if (el) { el.classList.add('flash'); requestAnimationFrame(() => el.scrollIntoView({ block: 'center' })); }
+    st.flash = null;
+  }
+  renderSheet(); renderPlayer();
+}
+function shortRef(p) { const bk = bookOf(p.b); return `${bk.short || bk.name} ${p.c}`; }
+function langTag(iso3) { return TTS.bcp47(iso3).split('-')[0]; }
+
+// verse text with highlights and words of Jesus as spans
+function verseHtml(text, i, jesus, hls) {
+  const len = text.length;
+  const marks = [];
+  for (const h of hls) {
+    if (i < h.sv || i > h.ev) continue;
+    const s = i === h.sv ? h.so : 0, e = i === h.ev ? h.eo : len;
+    if (e > s) marks.push([Math.max(0, s), Math.min(len, e), h.color]);
+  }
+  const cuts = new Set([0, len]);
+  for (const [s, e] of marks) { cuts.add(s); cuts.add(e); }
+  for (const [s, e] of jesus || []) { cuts.add(s); cuts.add(e); }
+  const pts = [...cuts].filter(x => x >= 0 && x <= len).sort((a, b) => a - b);
+  let out = '';
+  for (let k = 0; k < pts.length - 1; k++) {
+    const s = pts[k], e = pts[k + 1];
+    if (e <= s) continue;
+    let piece = esc(text.slice(s, e));
+    if ((jesus || []).some(([a, b]) => s >= a && e <= b)) piece = `<span class="jw">${piece}</span>`;
+    let color = null; for (const [a, b, c] of marks) if (s >= a && e <= b) color = c; // later wins
+    if (color) piece = `<mark class="hl ${color}">${piece}</mark>`;
+    out += piece;
+  }
+  return out;
+}
+
+function openChapter(b, c, verseIndex = null) {
+  stopSpeaking(false);
+  set.pos = { b, c };
+  st.sel.clear();
+  st.flash = verseIndex;
+  if (st.view !== 'read') st.view = 'read';
+  closeLayer();
+  render();
+  if (verseIndex == null) window.scrollTo(0, 0);
+}
+
+document.addEventListener('click', e => {
+  if (st.view !== 'read') return;
+  const id = e.target.closest('button')?.id;
+  if (id === 'pick') return openBookPicker();
+  if (id === 'trpick') return openTrPicker();
+  if (id === 'aa') return openQuickText();
+  if (id === 'prevch' || id === 'nextch') {
+    const p = nextPos(set.pos.b, set.pos.c, id === 'prevch' ? -1 : 1);
+    if (p) openChapter(p.b, p.c);
+    return;
+  }
+  const v = e.target.closest('#chapter .v');
+  if (v) {
+    const sel = window.getSelection();
+    if (sel && !sel.isCollapsed && sel.toString().trim()) return; // selecting words, not tapping
+    const i = +v.dataset.i;
+    if (st.sel.has(i)) st.sel.delete(i); else st.sel.add(i);
+    v.classList.toggle('sel', st.sel.has(i));
+    renderSheet(); renderPlayer();
+  }
+});
+
+// ---------- verse action sheet ----------
+function renderSheet() {
+  let el = $('#sheet');
+  if (st.view !== 'read' || !st.sel.size) { if (el) el.classList.remove('open'); return; }
+  if (!el) {
+    el = document.createElement('div'); el.id = 'sheet'; el.className = 'sheet'; el.setAttribute('role', 'dialog');
+    document.body.appendChild(el);
+    el.addEventListener('click', onSheet);
+  }
+  const { b, c } = set.pos; const ch = chapterOf(b, c);
+  const idx = [...st.sel].sort((a, b) => a - b); const nums = idx.map(i => verseNum(ch, i));
+  const allBm = nums.every(n => S.isBookmarked(st.tr.id, b, c, n));
+  el.innerHTML = `<div class="sheet-in"><div class="grab"></div>
+    <div class="ttl"><span>${esc(refLabel(b, c, nums))}</span><button class="icon-btn" data-act="close" aria-label="${esc(t('close'))}">${icon('x')}</button></div>
+    <div class="swatches">${COLORS.map(col => `<button class="sw ${col}" data-color="${col}" aria-label="${col}"></button>`).join('')}
+      <button class="sw none" data-color="" aria-label="${esc(t('clearColor'))}">${icon('erase')}</button></div>
+    <div class="acts">
+      <button class="btn" data-act="bm">${icon('bookmark', allBm ? t('removeBookmark') : t('bookmark'))}</button>
+      <button class="btn" data-act="listen">${icon('speaker', t('playFromHere'))}</button>
+      <button class="btn" data-act="copy">${icon('copy', t('copy'))}</button>
+      <button class="btn" data-act="share">${icon('share', t('share'))}</button>
+    </div></div>`;
+  requestAnimationFrame(() => el.classList.add('open'));
+}
+function selectedText() {
+  const { b, c } = set.pos; const ch = chapterOf(b, c);
+  const idx = [...st.sel].sort((a, b) => a - b);
+  const body = idx.map(i => (idx.length > 1 ? `${verseNum(ch, i)} ` : '') + ch.v[i]).join(' ');
+  return `${refLabel(b, c, idx.map(i => verseNum(ch, i)))} (${st.tr.short || st.tr.id})\n${body}`;
+}
+async function onSheet(e) {
+  const btn = e.target.closest('button'); if (!btn) return;
+  const { b, c } = set.pos; const ch = chapterOf(b, c);
+  const idx = [...st.sel].sort((a, b) => a - b);
+  if ('color' in btn.dataset) {
+    const col = btn.dataset.color || null;
+    for (const i of idx) S.paint(st.tr.id, b, c, i, 0, i, ch.v[i].length, col);
+    st.sel.clear(); renderRead(); return;
+  }
+  const act = btn.dataset.act;
+  if (act === 'close') { st.sel.clear(); renderRead(); }
+  else if (act === 'bm') { const on = S.toggleBookmark(st.tr.id, b, c, idx.map(i => verseNum(ch, i))); toast(on ? t('bookmark') + ' ✓' : t('removeBookmark') + ' ✓'); st.sel.clear(); renderRead(); }
+  else if (act === 'copy') { if (await copyText(selectedText())) toast(t('copied')); st.sel.clear(); renderRead(); }
+  else if (act === 'share') { const txt = selectedText(); st.sel.clear(); renderRead(); shareText(txt); }
+  else if (act === 'listen') { const i = idx[0]; st.sel.clear(); renderRead(); startSpeaking(b, c, i); }
+}
+
+// ---------- coloring part of a verse (text selection) ----------
+let selTimer = null;
+document.addEventListener('selectionchange', () => {
+  clearTimeout(selTimer);
+  selTimer = setTimeout(updateSelBar, 250);
+});
+function selectionRange() {
+  const sel = window.getSelection();
+  if (!sel || sel.isCollapsed || !sel.rangeCount || !sel.toString().trim()) return null;
+  const chapter = $('#chapter'); if (!chapter) return null;
+  const range = sel.getRangeAt(0);
+  if (!chapter.contains(range.commonAncestorContainer) && range.commonAncestorContainer !== chapter) return null;
+  const vs = [...chapter.querySelectorAll('.v')].filter(v => range.intersectsNode(v));
+  if (!vs.length) return null;
+  const pos = (v, node, off, atEnd) => {
+    const tx = v.querySelector('.tx'); const len = tx.textContent.length;
+    if (!v.contains(node)) return atEnd ? len : 0;
+    if (!tx.contains(node) && node !== tx) return atEnd ? (v.querySelector('.n').contains(node) || v.querySelector('.pm')?.contains(node) ? 0 : len) : 0;
+    const r = document.createRange(); r.setStart(tx, 0); r.setEnd(node, off);
+    return Math.min(len, r.toString().length);
+  };
+  const a = vs[0], z = vs[vs.length - 1];
+  const sv = +a.dataset.i, ev = +z.dataset.i;
+  const so = pos(a, range.startContainer, range.startOffset, false);
+  const eo = pos(z, range.endContainer, range.endOffset, true);
+  if (sv === ev && eo <= so) return null;
+  return { sv, so, ev, eo };
+}
+function updateSelBar() {
+  let bar = $('#selbar');
+  const r = st.view === 'read' ? selectionRange() : null;
+  if (!r) { if (bar) bar.remove(); return; }
+  if (!bar) {
+    bar = document.createElement('div'); bar.id = 'selbar'; bar.className = 'selbar'; bar.setAttribute('role', 'toolbar');
+    bar.setAttribute('aria-label', t('selectedText'));
+    bar.innerHTML = COLORS.map(col => `<button class="sw ${col}" data-scolor="${col}" aria-label="${col}"></button>`).join('') +
+      `<button class="sw none" data-scolor="" aria-label="${esc(t('clearColor'))}">${icon('erase')}</button>`;
+    // keep the selection when pressing a color
+    bar.addEventListener('pointerdown', e => e.preventDefault());
+    bar.addEventListener('mousedown', e => e.preventDefault());
+    bar.addEventListener('click', e => {
+      const btn = e.target.closest('[data-scolor]'); if (!btn) return;
+      const rr = selectionRange(); if (!rr) return;
+      S.paint(st.tr.id, set.pos.b, set.pos.c, rr.sv, rr.so, rr.ev, rr.eo, btn.dataset.scolor || null);
+      window.getSelection().removeAllRanges();
+      bar.remove(); st.sel.clear(); renderRead();
+    });
+    document.body.appendChild(bar);
+  }
+  bar.style.top = 'auto';
+  bar.style.bottom = `calc(var(--nav-h) + var(--sab) + ${st.speak ? 96 : 14}px)`;
+}
+
+// ---------- pickers ----------
+function closeLayer() { $('#layer').innerHTML = ''; document.body.style.overflow = ''; }
+function overlay(title, bodyHtml, onClick) {
+  const L = $('#layer');
+  L.innerHTML = `<div class="overlay" role="dialog" aria-label="${esc(title)}">
+    <header class="top"><div class="top-in"><button class="icon-btn" data-close aria-label="${esc(t('close'))}">${icon('x')}</button><h1>${esc(title)}</h1></div></header>
+    <div class="body"><div class="wrap" id="ovbody">${bodyHtml}</div></div></div>`;
+  document.body.style.overflow = 'hidden';
+  const ov = L.firstElementChild;
+  ov.addEventListener('click', e => { if (e.target.closest('[data-close]')) return closeLayer(); onClick && onClick(e); });
+  return ov;
+}
+function openBookPicker() {
+  const cur = set.pos.b;
+  const hasOT = st.tr.books.some(b => !NT.has(b.id)), hasNT = st.tr.books.some(b => NT.has(b.id));
+  let tab = NT.has(cur) && hasNT ? 'nt' : hasOT ? 'ot' : 'nt';
+  const draw = () => {
+    const list = st.tr.books.filter(b => (tab === 'nt') === NT.has(b.id));
+    return `${hasOT && hasNT ? `<div class="tabs" role="tablist"><button role="tab" data-tab="ot" aria-selected="${tab === 'ot'}">${esc(t('ot'))}</button><button role="tab" data-tab="nt" aria-selected="${tab === 'nt'}">${esc(t('nt'))}</button></div>` : '<div style="height:12px"></div>'}
+      <div class="books">${list.map(b => `<button data-book="${b.id}" class="${b.id === cur ? 'cur' : ''}">${esc(b.name)}</button>`).join('')}</div>`;
+  };
+  const ov = overlay(t('books'), draw(), e => {
+    const tb = e.target.closest('[data-tab]');
+    if (tb) { tab = tb.dataset.tab; $('#ovbody').innerHTML = draw(); return; }
+    const bb = e.target.closest('[data-book]');
+    if (bb) {
+      const bk = bookOf(bb.dataset.book);
+      if (bk.ch.length === 1) return openChapter(bk.id, 1);
+      $('#ovbody').innerHTML = `<p class="section-h">${esc(bk.name)} · ${esc(t('chooseChapter'))}</p>
+        <div class="chs">${bk.ch.map((_, k) => `<button data-ch="${k + 1}" class="${bk.id === set.pos.b && k + 1 === set.pos.c ? 'cur' : ''}">${k + 1}</button>`).join('')}</div>
+        <div style="margin-top:18px"><button class="btn" data-back>${icon('left', t('backToBooks'))}</button></div>`;
+      $('#ovbody').dataset.picked = bk.id;
+      ov.querySelector('.body').scrollTop = 0;
+      return;
+    }
+    if (e.target.closest('[data-back]')) { $('#ovbody').innerHTML = draw(); return; }
+    const cb = e.target.closest('[data-ch]');
+    if (cb) openChapter($('#ovbody').dataset.picked, +cb.dataset.ch);
+  });
+  requestAnimationFrame(() => ov.querySelector('.books .cur')?.scrollIntoView({ block: 'center' }));
+}
+function openTrPicker() {
+  const list = installed();
+  overlay(t('bibles'), `<div class="list" style="margin-top:12px">${list.map(x => `
+    <div class="item bible"><div class="info"><div class="nm">${esc(x.name)}</div><div class="sub">${esc(x.short || x.id)}${x.builtIn ? ' · ' + esc(t('builtIn')) : ''}</div></div>
+    <div class="acts2">${x.id === st.tr.id ? `<span class="tag">${esc(t('inUse'))}</span>` : `<button class="btn small primary" data-use="${esc(x.id)}">${esc(t('use'))}</button>`}</div></div>`).join('')}
+    </div><div style="margin-top:16px"><button class="btn" data-more>${icon('download', t('getMore'))}</button></div>`, async e => {
+    const u = e.target.closest('[data-use]');
+    if (u) { await switchTo(u.dataset.use); closeLayer(); return; }
+    if (e.target.closest('[data-more]')) go('bibles');
+  });
+}
+async function switchTo(id) {
+  stopSpeaking(false);
+  await useTranslation(id);
+  st.sel.clear(); st.searchRes = null;
+  render();
+}
+function openQuickText() {
+  const draw = () => `
+    <div class="set" style="margin-top:12px">
+      <div class="preview" lang="${esc(langTag(st.tr.lang))}">${esc(chapterOf(set.pos.b, set.pos.c).v[0])}</div>
+      <div class="row"><span class="lbl">${esc(t('textSize'))}</span>
+        <button class="btn small" data-sz="-2" aria-label="smaller">A−</button><span class="val">${set.size}</span><button class="btn small" data-sz="2" aria-label="bigger">A+</button></div>
+      <div class="row"><div class="themes">${['light', 'sepia', 'dark'].map(x => `<button class="t-${x}" data-th="${x}" aria-pressed="${set.theme === x}">${esc(t(x))}</button>`).join('')}</div></div>
+    </div>`;
+  overlay(t('display'), draw(), e => {
+    const z = e.target.closest('[data-sz]');
+    if (z) { set.size = Math.max(16, Math.min(48, set.size + +z.dataset.sz)); applyReading(); $('#ovbody').innerHTML = draw(); renderRead(); return; }
+    const th = e.target.closest('[data-th]');
+    if (th) { set.theme = th.dataset.th; applyTheme(); $('#ovbody').innerHTML = draw(); }
+  });
+}
+
+// ---------- narrator ----------
+function voiceLang() { return TTS.bcp47(st.tr.lang); }
+const voiceOk = {}; // language tag -> tag the phone accepted, for this session
+function voiceLangName(tag) {
+  const base = tag.split('-')[0];
+  try { const n = new Intl.DisplayNames([lang(), 'en'], { type: 'language' }).of(base); if (n && n !== base) return n; } catch {}
+  return st.tr.langName || st.tr.lang || base;
+}
+// Makes sure the phone has a voice for this Bible's language. Returns the tag to speak with,
+// or null after showing the person how to get a voice.
+async function ensureVoice() {
+  const want = voiceLang();
+  if (voiceOk[want]) return voiceOk[want];
+  const r = await TTS.check(want);
+  if (r.ok) { voiceOk[want] = r.lang; return r.lang; }
+  voiceHelp(r.reason, want);
+  return null;
+}
+function voiceHelp(reason, tag) {
+  const name = voiceLangName(tag);
+  const android = TTS.platform === 'android', ios = TTS.platform === 'ios';
+  let body, canGet = false;
+  if (reason === 'noSpeech') body = t('voiceNoSpeech');
+  else if (reason === 'noEngine') { body = android ? t('voiceNoEngine') : t('voiceOpenSettings'); canGet = android; }
+  else {
+    const steps = android ? t('voiceStepsAndroid', name) : ios ? t('voiceStepsIos', name) : t('voiceStepsPc', name);
+    body = `${t('voiceNoLang', name)}\n\n${steps}`; canGet = android;
+  }
+  const d = document.createElement('dialog');
+  d.id = 'voicehelp';
+  d.innerHTML = `<h2 style="margin:0 0 10px;font-size:22px">${esc(t('voiceTitle'))}</h2>
+    ${body.split('\n\n').map(x => `<p style="font-size:18px;margin:0 0 10px">${esc(x)}</p>`).join('')}
+    <div class="btns"><button class="btn small" value="close">${esc(canGet ? t('cancel') : t('ok'))}</button>${canGet ? `<button class="btn small primary" value="get">${icon('download', t('getVoice'))}</button>` : ''}</div>`;
+  document.body.appendChild(d);
+  d.addEventListener('click', async e => {
+    const b = e.target.closest('button'); if (!b) return;
+    d.close(); d.remove();
+    if (b.value === 'get') { const opened = await TTS.getVoice(reason); if (opened === 'none') toast(t('voiceOpenSettings'), 6000); }
+  });
+  d.addEventListener('cancel', () => d.remove());
+  d.showModal();
+}
+async function startSpeaking(b, c, i = 0) {
+  const tag = await ensureVoice();
+  if (!tag) return;
+  st.speakLang = tag;
+  await TTS.stop();
+  if (b !== set.pos.b || c !== set.pos.c) openChapter(b, c);
+  st.speak = { b, c, i, playing: true };
+  renderPlayer(); markSpeaking();
+  speakLoop();
+}
+async function speakLoop() {
+  const sp = st.speak; if (!sp) return;
+  while (st.speak === sp && sp.playing) {
+    const ch = chapterOf(sp.b, sp.c);
+    if (sp.i >= ch.v.length) {
+      const nx = set.autoNext ? nextPos(sp.b, sp.c, 1) : null;
+      if (!nx) { stopSpeaking(); return; }
+      sp.b = nx.b; sp.c = nx.c; sp.i = 0;
+      if (st.view === 'read') { set.pos = { b: nx.b, c: nx.c }; st.sel.clear(); renderRead(); window.scrollTo(0, 0); }
+      renderPlayer();
+    }
+    markSpeaking();
+    const ch2 = chapterOf(sp.b, sp.c);
+    let text = ch2.v[sp.i];
+    if (sp.i === 0) text = `${bookOf(sp.b).name} ${sp.c}. ${ch2.s ? ch2.s + ' ' : ''}${text}`;
+    try {
+      await TTS.speak(text, { lang: st.speakLang || voiceLang(), rate: set.rate, voice: set.voice });
+    } catch (e) {
+      if (e.message === 'stopped') return;
+      stopSpeaking();
+      const want = voiceLang(); delete voiceOk[want];
+      const r = await TTS.check(want);
+      if (r.ok) toast(t('voiceError'), 4000); else voiceHelp(r.reason, want);
+      return;
+    }
+    if (st.speak === sp && sp.playing) sp.i++;
+  }
+}
+function markSpeaking() {
+  document.querySelectorAll('.v.speaking').forEach(x => x.classList.remove('speaking'));
+  const sp = st.speak;
+  if (!sp || st.view !== 'read' || sp.b !== set.pos.b || sp.c !== set.pos.c) { renderPlayer(); return; }
+  const el = $(`#chapter .v[data-i="${sp.i}"]`);
+  if (el) {
+    el.classList.add('speaking');
+    const r = el.getBoundingClientRect();
+    const bottomLimit = innerHeight - 190;
+    if (r.top < 70 || r.bottom > bottomLimit) el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+  renderPlayer();
+}
+function stopSpeaking(redraw = true) {
+  if (!st.speak) return;
+  st.speak = null; TTS.stop();
+  document.querySelectorAll('.v.speaking').forEach(x => x.classList.remove('speaking'));
+  if (redraw) renderPlayer();
+}
+async function pauseResume() {
+  const sp = st.speak; if (!sp) return;
+  if (sp.playing) { sp.playing = false; await TTS.stop(); renderPlayer(); }
+  else { sp.playing = true; renderPlayer(); speakLoop(); }
+}
+async function skip(d) {
+  const sp = st.speak; if (!sp) return;
+  const ch = chapterOf(sp.b, sp.c);
+  sp.i = Math.max(0, Math.min(ch.v.length - 1, sp.i + d));
+  const wasPlaying = sp.playing;
+  sp.playing = false; await TTS.stop();
+  const fresh = { ...sp, playing: wasPlaying }; st.speak = fresh;
+  markSpeaking();
+  if (wasPlaying) speakLoop();
+}
+function renderPlayer() {
+  let el = $('#player'), fab = $('#fab');
+  if (st.speak) {
+    if (fab) fab.remove();
+    if (!el) {
+      el = document.createElement('div'); el.id = 'player'; el.className = 'player'; el.setAttribute('role', 'region');
+      el.addEventListener('click', e => {
+        const a = e.target.closest('[data-p]')?.dataset.p;
+        if (a === 'pp') pauseResume(); else if (a === 'stop') stopSpeaking(); else if (a === 'prev') skip(-1); else if (a === 'next') skip(1);
+        else if (a === 'where' && st.speak) { if (st.speak.b !== set.pos.b || st.speak.c !== set.pos.c || st.view !== 'read') { set.pos = { b: st.speak.b, c: st.speak.c }; go('read'); } markSpeaking(); }
+      });
+      document.body.appendChild(el);
+    }
+    const sp = st.speak; const ch = chapterOf(sp.b, sp.c);
+    el.setAttribute('aria-label', t('narrator'));
+    el.innerHTML = `<button class="icon-btn" data-p="prev" aria-label="${esc(t('prevVerse'))}">${icon('prev')}</button>
+      <button class="icon-btn play" data-p="pp" aria-label="${esc(sp.playing ? t('pause') : t('resume'))}">${icon(sp.playing ? 'pause' : 'play')}</button>
+      <button class="icon-btn" data-p="next" aria-label="${esc(t('nextVerse'))}">${icon('next')}</button>
+      <button class="lbl" data-p="where" style="all:unset;flex:1;min-width:0;font-weight:700;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0 6px;cursor:pointer">${esc(bookOf(sp.b).name)} ${sp.c}:${verseNum(ch, Math.min(sp.i, ch.v.length - 1))}</button>
+      <button class="icon-btn" data-p="stop" aria-label="${esc(t('stop'))}">${icon('stop')}</button>`;
+  } else {
+    if (el) el.remove();
+    if (st.view === 'read' && !st.sel.size) {
+      if (!fab) {
+        fab = document.createElement('button'); fab.id = 'fab'; fab.className = 'fab';
+        fab.addEventListener('click', () => startSpeaking(set.pos.b, set.pos.c, 0));
+        document.body.appendChild(fab);
+      }
+      fab.innerHTML = icon('play', t('listen'));
+      fab.setAttribute('aria-label', `${t('listen')}: ${bookOf(set.pos.b).name} ${set.pos.c}`);
+    } else if (fab) fab.remove();
+  }
+}
+
+// ---------- search ----------
+const fold = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+function doSearch(q, scope) {
+  const words = fold(q).split(/[\s,.;:!?"“”]+/).filter(Boolean);
+  const res = [];
+  if (!words.length) return res;
+  for (const bk of st.tr.books) {
+    if (scope === 'ot' && NT.has(bk.id)) continue;
+    if (scope === 'nt' && !NT.has(bk.id)) continue;
+    if (scope === 'book' && bk.id !== set.pos.b) continue;
+    bk.ch.forEach((ch, ci) => ch.v.forEach((v, i) => {
+      const f = fold(v);
+      if (words.every(w => f.includes(w))) res.push([bk.id, ci + 1, i]);
+    }));
+  }
+  return res;
+}
+function markWords(text, q) {
+  const words = fold(q).split(/[\s,.;:!?"“”]+/).filter(Boolean);
+  const f = fold(text);
+  if (f.length !== text.length) return esc(text); // can't map safely
+  const ranges = [];
+  for (const w of words) { let k = 0; while ((k = f.indexOf(w, k)) !== -1) { ranges.push([k, k + w.length]); k += w.length; } }
+  ranges.sort((a, b) => a[0] - b[0]);
+  let out = '', p = 0;
+  for (const [s, e] of ranges) { if (s < p) continue; out += esc(text.slice(p, s)) + '<b class="m">' + esc(text.slice(s, e)) + '</b>'; p = e; }
+  return out + esc(text.slice(p));
+}
+function renderSearch() {
+  $('#top').innerHTML = `<h1>${esc(t('search'))} · ${esc(st.tr.short || st.tr.id)}</h1>`;
+  const scopes = [['all', t('wholeBible')], ['ot', t('ot')], ['nt', t('nt')], ['book', `${t('thisBook')} (${bookOf(set.pos.b).name})`]];
+  let h = `<form class="field" id="sform" role="search"><input type="search" id="q" value="${esc(st.searchQ)}" placeholder="${esc(t('searchPlaceholder'))}" aria-label="${esc(t('searchPlaceholder'))}" enterkeyhint="search">
+    <button class="btn primary">${icon('search')}<span class="sr">${esc(t('searchBtn'))}</span></button></form>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><span class="small">${esc(t('searchScope'))}:</span>
+    <select id="scope" aria-label="${esc(t('searchScope'))}">${scopes.map(([k, l]) => `<option value="${k}" ${st.searchScope === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>`;
+  if (st.searchRes) {
+    const r = st.searchRes;
+    h += `<p class="section-h">${esc(r.length ? t('results', r.length) : '')}</p>`;
+    if (!r.length) h += `<p class="empty">${esc(t('noResults'))}</p>`;
+    h += `<div class="list">${r.slice(0, st.searchShown).map(([b, c, i]) => {
+      const ch = chapterOf(b, c);
+      return `<div class="item"><button class="open" data-go="${b}|${c}|${i}"><div class="ref"><span>${esc(bookOf(b).name)} ${c}:${verseNum(ch, i)}</span></div><div class="txt">${markWords(ch.v[i], st.searchQ)}</div></button></div>`;
+    }).join('')}</div>`;
+    if (r.length > st.searchShown) h += `<div style="margin-top:14px"><button class="btn" id="more" style="width:100%">${esc(t('showMore'))}</button></div>`;
+  }
+  $('#view').innerHTML = h;
+  $('#sform').addEventListener('submit', e => {
+    e.preventDefault();
+    st.searchQ = $('#q').value.trim(); st.searchScope = $('#scope').value; st.searchShown = 40;
+    st.searchRes = doSearch(st.searchQ, st.searchScope);
+    renderSearch(); $('#q').blur();
+  });
+  $('#scope').addEventListener('change', () => { st.searchScope = $('#scope').value; if (st.searchQ) { st.searchRes = doSearch(st.searchQ, st.searchScope); st.searchShown = 40; renderSearch(); } });
+  $('#more')?.addEventListener('click', () => { st.searchShown += 40; renderSearch(); });
+  if (!st.searchRes) $('#q').focus();
+}
+document.addEventListener('click', e => {
+  const g = e.target.closest('[data-go]'); if (!g) return;
+  const [b, c, i] = g.dataset.go.split('|');
+  openChapter(b, +c, +i);
+});
+
+// ---------- saved ----------
+function renderSaved() {
+  $('#top').innerHTML = `<h1>${esc(t('saved'))}</h1>`;
+  let h = `<div class="tabs" role="tablist"><button role="tab" data-stab="bm" aria-selected="${st.savedTab === 'bm'}">${esc(t('bookmarks'))}</button><button role="tab" data-stab="hl" aria-selected="${st.savedTab === 'hl'}">${esc(t('highlights'))}</button></div>`;
+  if (st.savedTab === 'bm') {
+    const mine = S.bookmarks().slice().sort((a, b) => b.at - a.at);
+    if (!mine.length) h += `<p class="empty">${esc(t('noBookmarks'))}</p>`;
+    h += `<div class="list">${mine.map(x => {
+      const ch = chapterOf(x.b, x.c); const i = ch ? verseIdx(ch, x.v) : -1;
+      const txt = i >= 0 ? ch.v[i] : '';
+      return `<div class="item"><div class="ref"><span>${esc(bookOf(x.b)?.name || x.b)} ${x.c}:${x.v}</span>
+        <button class="icon-btn" data-delbm="${x.id}" aria-label="${esc(t('removeBookmark'))}">${icon('trash')}</button></div>
+        ${i >= 0 ? `<button class="open" data-go="${x.b}|${x.c}|${i}"><div class="txt">${esc(txt)}</div></button>` : ''}
+        <div class="meta">${new Date(x.at).toLocaleDateString(lang())}</div></div>`;
+    }).join('')}</div>`;
+  } else {
+    const all = S.allHighlights().filter(x => x.tr === st.tr.id).slice().sort((a, b) => b.at - a.at);
+    if (!all.length) h += `<p class="empty">${esc(t('noHighlights'))}</p>`;
+    h += `<div class="list">${all.map(x => {
+      const ch = chapterOf(x.b, x.c); if (!ch) return '';
+      let txt = '';
+      for (let i = x.sv; i <= x.ev && i < ch.v.length; i++) txt += (txt ? ' ' : '') + ch.v[i].slice(i === x.sv ? x.so : 0, i === x.ev ? x.eo : undefined);
+      const a = verseNum(ch, x.sv), z = verseNum(ch, Math.min(x.ev, ch.v.length - 1));
+      return `<div class="item"><div class="ref"><i class="dot ${x.color}"></i><span>${esc(bookOf(x.b).name)} ${x.c}:${a}${z !== a ? '-' + z : ''}</span>
+        <button class="icon-btn" data-delhl="${x.id}" aria-label="${esc(t('clearColor'))}">${icon('trash')}</button></div>
+        <button class="open" data-go="${x.b}|${x.c}|${x.sv}"><div class="txt">${esc(txt.trim())}</div></button></div>`;
+    }).join('')}</div>`;
+  }
+  $('#view').innerHTML = h;
+}
+document.addEventListener('click', e => {
+  if (st.view !== 'saved') return;
+  const tb = e.target.closest('[data-stab]'); if (tb) { st.savedTab = tb.dataset.stab; renderSaved(); return; }
+  const db = e.target.closest('[data-delbm]'); if (db) { S.removeBookmark(db.dataset.delbm); renderSaved(); return; }
+  const dh = e.target.closest('[data-delhl]'); if (dh) { S.removeHighlight(dh.dataset.delhl); renderSaved(); }
+});
+
+// ---------- Bibles (installed + downloads) ----------
+async function loadCatalog() {
+  if (st.catalog) return st.catalog;
+  const r = await fetch('data/catalog.json'); st.catalog = (await r.json()).translations; return st.catalog;
+}
+const FEATURED_LANGS = ['eng', 'tgl', 'ceb', 'ilo', 'hil', 'spa', 'cmn', 'kor'];
+function renderBibles() {
+  $('#top').innerHTML = `<h1>${esc(t('bibles'))}</h1>`;
+  const list = installed();
+  let h = `<p class="section-h">${esc(t('installed'))}</p><div class="list">${list.map(x => `
+    <div class="item bible"><div class="info"><div class="nm">${esc(x.name)}</div><div class="sub">${esc(x.short || x.id)} · ${x.builtIn ? esc(t('builtIn')) : esc(x.ln || '')}${x.lic ? ' · ' + esc(x.lic) : ''}</div></div>
+      <div class="acts2">${x.id === st.tr.id ? `<span class="tag">${esc(t('inUse'))}</span>` : `<button class="btn small primary" data-use="${esc(x.id)}">${esc(t('use'))}</button>`}
+      ${x.builtIn ? '' : `<button class="btn small danger" data-del="${esc(x.id)}">${icon('trash', t('delete'))}</button>`}</div></div>`).join('')}</div>`;
+  h += `<p class="section-h">${esc(t('getMore'))}</p>`;
+  if (!isNative && /claude|claudeusercontent|anthropic/i.test(location.hostname)) h += `<p class="note">${esc(t('downloadsNeedApp'))}</p>`;
+  h += `<div class="field"><input type="search" id="bq" value="${esc(st.bibleQ)}" placeholder="${esc(t('findBible'))}" aria-label="${esc(t('findBible'))}"></div>
+    <div id="langsel"></div><div class="list" id="catalog" style="margin-top:12px"><p class="empty">${esc(t('loading'))}</p></div>`;
+  $('#view').innerHTML = h;
+  $('#bq').addEventListener('input', () => { st.bibleQ = $('#bq').value; st.bibleShown = 30; drawCatalog(); });
+  loadCatalog().then(() => { drawLangSel(); drawCatalog(); }).catch(() => { $('#catalog').innerHTML = `<p class="empty">${esc(t('downloadFailed'))}</p>`; });
+}
+function drawLangSel() {
+  const langs = new Map();
+  for (const x of st.catalog) if (!langs.has(x.lang)) langs.set(x.lang, x.le && x.le !== x.ln ? `${x.ln} (${x.le})` : x.ln);
+  const feat = FEATURED_LANGS.filter(l => langs.has(l));
+  const rest = [...langs.keys()].filter(l => !feat.includes(l)).sort((a, b) => langs.get(a).localeCompare(langs.get(b)));
+  const opt = l => `<option value="${l}" ${st.bibleLang === l ? 'selected' : ''}>${esc(langs.get(l))}</option>`;
+  $('#langsel').innerHTML = `<label class="small" for="bl">${esc(t('language'))}</label><br><select id="bl" style="width:100%">
+    <option value="">${esc(t('allLanguages'))} (${st.catalog.length})</option>${feat.map(opt).join('')}<option disabled>──────</option>${rest.map(opt).join('')}</select>`;
+  $('#bl').addEventListener('change', () => { st.bibleLang = $('#bl').value; st.bibleShown = 30; drawCatalog(); });
+}
+function drawCatalog() {
+  const el = $('#catalog'); if (!el || !st.catalog) return;
+  const q = fold(st.bibleQ.trim());
+  const have = new Set(installed().map(x => x.id));
+  let rows = st.catalog.filter(x => (!st.bibleLang || x.lang === st.bibleLang) &&
+    (!q || fold(`${x.name} ${x.en} ${x.ln} ${x.le} ${x.id}`).includes(q)));
+  // featured languages first, whole Bibles before portions
+  const rank = x => (FEATURED_LANGS.includes(x.lang) ? FEATURED_LANGS.indexOf(x.lang) : 99);
+  rows.sort((a, b) => rank(a) - rank(b) || (b.b >= 66) - (a.b >= 66) || a.en.localeCompare(b.en));
+  el.innerHTML = rows.slice(0, st.bibleShown).map(x => {
+    const dl = st.downloading[x.id];
+    return `<div class="item bible"><div class="info"><div class="nm">${esc(x.name)}</div>
+      <div class="sub">${x.en !== x.name ? esc(x.en) + ' · ' : ''}${esc(x.ln)} · ${x.b} ${esc(t('books').toLowerCase())}</div>
+      <div class="sub"><span class="tag">${esc(x.lic)}</span><a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(t('licenseOf'))}</a></div>
+      ${dl != null ? `<div class="progress" aria-label="${esc(t('downloading'))}"><i style="width:${Math.round(dl * 100)}%"></i></div>` : ''}</div>
+      <div class="acts2">${have.has(x.id) ? `<span class="tag">${icon('check')} ${esc(t('installed'))}</span>` :
+        dl != null ? `<span class="small">${esc(t('downloading'))}</span>` : `<button class="btn small primary" data-dl="${esc(x.id)}">${icon('download', t('download'))}</button>`}</div></div>`;
+  }).join('') + (rows.length > st.bibleShown ? `<button class="btn" id="bmore" style="width:100%">${esc(t('showMore'))}</button>` : '') +
+    (!rows.length ? `<p class="empty">${esc(t('noResults'))}</p>` : '');
+  $('#bmore')?.addEventListener('click', () => { st.bibleShown += 30; drawCatalog(); });
+}
+document.addEventListener('click', async e => {
+  if (st.view !== 'bibles') return;
+  const u = e.target.closest('[data-use]'); if (u) { await switchTo(u.dataset.use); go('read'); return; }
+  const d = e.target.closest('[data-del]');
+  if (d) {
+    const x = installed().find(y => y.id === d.dataset.del);
+    if (!(await confirmBox(t('deleteConfirm', x.name), t('delete')))) return;
+    await S.deleteBible(x.id); S.removeInstalled(x.id); translations.delete(x.id);
+    if (st.tr.id === x.id) await useTranslation('KJV');
+    renderBibles(); return;
+  }
+  const dl = e.target.closest('[data-dl]'); if (dl) download(dl.dataset.dl);
+});
+
+async function fetchJson(url, onProgress) {
+  try {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const total = +r.headers.get('content-length') || 0;
+    if (!r.body || !total) return await r.json();
+    const reader = r.body.getReader(); const parts = []; let got = 0;
+    for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); got += value.length; onProgress(Math.min(.95, got / total)); }
+    const all = new Uint8Array(got); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
+    return JSON.parse(new TextDecoder().decode(all));
+  } catch (err) {
+    // In the phone app, fall back to the native HTTP client (no browser CORS limits).
+    const http = isNative && plugin('CapacitorHttp');
+    if (!http) throw err;
+    onProgress(.3);
+    const r = await http.get({ url, responseType: 'json' });
+    if (r.status < 200 || r.status >= 300) throw new Error('HTTP ' + r.status);
+    return typeof r.data === 'string' ? JSON.parse(r.data) : r.data;
+  }
+}
+async function download(id) {
+  const meta = st.catalog.find(x => x.id === id); if (!meta) return;
+  st.downloading[id] = 0.02; drawCatalog();
+  let last = 0;
+  try {
+    const src = await fetchJson(`${API}/${encodeURIComponent(id)}/complete.json`, p => {
+      st.downloading[id] = p; const now = Date.now(); if (now - last > 300) { last = now; drawCatalog(); }
+    });
+    const tr = convertComplete(src);
+    const n = countVerses(tr);
+    if (!n.verses) throw new Error('empty');
+    tr.verseCount = n.verses;
+    await S.putBible(id, tr);
+    S.addInstalled({ id, name: tr.name, short: tr.short, lang: tr.lang, ln: meta.ln, lic: meta.lic, url: meta.url, verses: n.verses });
+    translations.set(id, tr);
+    delete st.downloading[id];
+    toast(t('downloaded', tr.name), 3000);
+  } catch (err) {
+    console.warn('download failed', err);
+    delete st.downloading[id];
+    toast(!isNative && /claude|claudeusercontent|anthropic/i.test(location.hostname) ? t('downloadsNeedApp') : t('downloadFailed'), 4500);
+  }
+  if (st.view === 'bibles') renderBibles();
+}
+
+// ---------- settings ----------
+async function renderSettings() {
+  $('#top').innerHTML = `<h1>${esc(t('settings'))}</h1>`;
+  const sw = (key, label) => `<div class="row"><label for="s_${key}">${esc(label)}</label><span class="switch"><input type="checkbox" id="s_${key}" data-bool="${key}" ${set[key] ? 'checked' : ''}><span></span></span></div>`;
+  const vlang = voiceLang();
+  let h = `
+  <p class="section-h">${esc(t('appLanguage'))}</p>
+  <div class="set"><div class="row"><label for="s_lang">${esc(t('appLanguage'))}</label>
+    <select id="s_lang">${LANGS.map(([k, n]) => `<option value="${k}" ${lang() === k ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select></div></div>
+
+  <p class="section-h">${esc(t('display'))}</p>
+  <div class="set">
+    <div class="preview" lang="${esc(langTag(st.tr.lang))}">${esc(chapterOf(set.pos.b, set.pos.c).v[0])}</div>
+    <div class="row"><span class="lbl">${esc(t('theme'))}</span><div class="themes">${['auto', 'light', 'sepia', 'dark'].map(x => `<button class="t-${x}" data-theme-btn="${x}" aria-pressed="${set.theme === x}">${esc(t(x))}</button>`).join('')}</div></div>
+    <div class="row"><label for="s_size">${esc(t('textSize'))}</label><span class="val" id="v_size">${set.size}</span>
+      <input type="range" id="s_size" min="16" max="48" step="1" value="${set.size}"></div>
+    <div class="row"><span class="lbl">${esc(t('font'))}</span><div class="seg" role="group">
+      <button data-font="serif" aria-pressed="${set.font === 'serif'}" style="font-family:var(--serif)">${esc(t('fontSerif'))}</button>
+      <button data-font="sans" aria-pressed="${set.font === 'sans'}">${esc(t('fontSans'))}</button></div></div>
+    <div class="row"><label for="s_sp">${esc(t('lineSpacing'))}</label><span class="val" id="v_sp">${(+set.spacing).toFixed(1)}</span>
+      <input type="range" id="s_sp" min="1.3" max="2.4" step="0.1" value="${set.spacing}"></div>
+    ${sw('redLetters', t('redLetters'))}${sw('verseNumbers', t('verseNumbers'))}
+  </div>
+
+  <p class="section-h">${esc(t('narrator'))}</p>
+  <div class="set">
+    <div class="row"><label for="s_voice">${esc(t('voice'))}</label><select id="s_voice"><option value="">${esc(t('defaultVoice'))}</option></select></div>
+    <div class="row"><label for="s_rate">${esc(t('speed'))}</label><span class="val" id="v_rate">${(+set.rate).toFixed(2)}×</span>
+      <input type="range" id="s_rate" min="0.5" max="1.5" step="0.05" value="${set.rate}"></div>
+    ${sw('autoNext', t('autoNext'))}
+    <div class="row"><span class="small" id="vstat" role="status">${esc(t('voiceChecking'))}</span></div>
+    <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" id="testv">${icon('speaker', t('testVoice'))}</button>
+      <button class="btn" id="getv">${icon('download', t('getVoices'))}</button></div>
+  </div>
+
+  <p class="section-h">${esc(t('backup'))}</p>
+  <div class="set"><div class="row" style="gap:8px">
+    <button class="btn small" id="exp">${icon('copy', t('exportData'))}</button>
+    <button class="btn small" id="imp">${icon('download', t('importData'))}</button></div></div>
+
+  <p class="section-h">${esc(t('about'))}</p>
+  <div class="set" style="padding:12px 16px">
+    <p style="margin:0 0 8px"><b>Liwanag Bible</b> · ${esc(t('version'))} ${VERSION}</p>
+    <p class="small" style="margin:0 0 8px">${esc(t('privacy'))}</p>
+    <p class="small" style="margin:0 0 4px"><b>${esc(t('licenses'))}</b></p>
+    <ul class="small" style="margin:0;padding-left:20px">
+      <li>King James Version (1769): public domain. Text from eBible.org, checked against two other sources. In the United Kingdom the KJV is under Crown copyright.</li>
+      ${S.installedList().map(x => `<li>${esc(x.name)}: ${esc(x.lic || '')}${x.url ? ` · <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(t('source'))}</a>` : ''}</li>`).join('')}
+      <li>Downloads: Free Use Bible API (bible.helloao.org) by AO Lab.</li>
+      <li>Letters: Literata and Atkinson Hyperlegible (SIL Open Font License).</li>
+    </ul>
+  </div>`;
+  $('#view').innerHTML = h;
+  // is there a voice for this Bible's language?
+  TTS.check(voiceLang()).then(r => {
+    const el = $('#vstat'); if (!el) return;
+    el.textContent = r.ok ? t('voiceReady', voiceLangName(voiceLang())) : r.reason === 'noSpeech' ? t('voiceNoSpeech') : t('voiceMissing', voiceLangName(voiceLang()));
+    if (r.ok) voiceOk[voiceLang()] = r.lang;
+  });
+  // voices for the language of the Bible being read
+  TTS.voices().then(all => {
+    const sel = $('#s_voice'); if (!sel) return;
+    const vs = TTS.voicesFor(all, vlang);
+    sel.innerHTML = `<option value="">${esc(t('defaultVoice'))}</option>` + vs.map(v => `<option value="${esc(v.id)}" ${set.voice === v.id ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('');
+  });
+}
+document.addEventListener('input', e => {
+  if (st.view !== 'settings') return;
+  const id = e.target.id;
+  if (id === 's_size') { set.size = +e.target.value; $('#v_size').textContent = set.size; applyReading(); }
+  else if (id === 's_sp') { set.spacing = +e.target.value; $('#v_sp').textContent = set.spacing.toFixed(1); applyReading(); }
+  else if (id === 's_rate') { set.rate = +e.target.value; $('#v_rate').textContent = set.rate.toFixed(2) + '×'; }
+});
+document.addEventListener('change', e => {
+  if (st.view !== 'settings') return;
+  const el = e.target;
+  if (el.id === 's_lang') { set.lang = el.value; setLang(el.value); render(); }
+  else if (el.id === 's_voice') set.voice = el.value;
+  else if (el.dataset.bool) set[el.dataset.bool] = el.checked;
+});
+document.addEventListener('click', async e => {
+  if (st.view !== 'settings') return;
+  const th = e.target.closest('[data-theme-btn]');
+  if (th) { set.theme = th.dataset.themeBtn; applyTheme(); document.querySelectorAll('[data-theme-btn]').forEach(b => b.setAttribute('aria-pressed', b === th)); return; }
+  const f = e.target.closest('[data-font]');
+  if (f) { set.font = f.dataset.font; applyReading(); document.querySelectorAll('[data-font]').forEach(b => b.setAttribute('aria-pressed', b === f)); return; }
+  const id = e.target.closest('button')?.id;
+  if (id === 'testv') {
+    const tag = await ensureVoice(); if (!tag) return;
+    await TTS.stop();
+    const txt = chapterOf(set.pos.b, set.pos.c).v[0];
+    TTS.speak(txt, { lang: tag, rate: set.rate, voice: set.voice }).catch(err => { if (err.message !== 'stopped') { delete voiceOk[voiceLang()]; toast(t('voiceError'), 4000); } });
+  } else if (id === 'getv') {
+    const want = voiceLang();
+    const r = await TTS.check(want);
+    if (TTS.platform === 'android' && r.reason !== 'noSpeech') { const opened = await TTS.getVoice(r.reason || 'noLang'); if (opened === 'none') toast(t('voiceOpenSettings'), 6000); }
+    else voiceHelp(r.ok ? 'noLang' : r.reason, want);
+  } else if (id === 'exp') {
+    if (await copyText(S.exportBackup())) toast(t('copied'));
+  } else if (id === 'imp') {
+    const d = document.createElement('dialog');
+    d.innerHTML = `<label for="impta" style="font-weight:700">${esc(t('importData'))}</label><textarea id="impta"></textarea>
+      <div class="btns"><button class="btn small" value="no">${esc(t('cancel'))}</button><button class="btn small primary" value="yes">${esc(t('ok'))}</button></div>`;
+    document.body.appendChild(d); d.showModal();
+    d.addEventListener('click', ev => {
+      const b = ev.target.closest('button'); if (!b) return;
+      if (b.value === 'yes') { try { S.importBackup($('#impta', d).value); toast(t('importDone')); } catch { toast(t('importBad'), 3500); } }
+      d.close(); d.remove();
+    });
+  }
+});
+
+// ---------- Android back button ----------
+function handleBack() {
+  if ($('dialog[open]')) return true;
+  if ($('#layer').innerHTML) { closeLayer(); return true; }
+  if (st.sel.size) { st.sel.clear(); renderRead(); return true; }
+  if (st.view !== 'read') { go('read'); return true; }
+  return false;
+}
+if (isNative) {
+  const App = plugin('App');
+  App && App.addListener && App.addListener('backButton', () => { if (!handleBack()) App.exitApp(); });
+  // Coming back from the phone's voice screen: look again for new voices.
+  App && App.addListener && App.addListener('resume', () => {
+    TTS.resetVoices(); for (const k in voiceOk) delete voiceOk[k];
+    if (st.view === 'settings' && !$('dialog[open]')) renderSettings();
+  });
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') handleBack();
+  if (st.view === 'read' && !$('#layer').innerHTML && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || '')) {
+    if (e.key === 'ArrowLeft') $('#prevch')?.click();
+    if (e.key === 'ArrowRight') $('#nextch')?.click();
+  }
+});
+
+// ---------- start ----------
+async function start() {
+  setLang(set.lang || guessLang());
+  applyTheme(); applyReading();
+  try { await useTranslation(set.tr || 'KJV'); }
+  catch (e) { $('#view').innerHTML = `<p class="empty">${esc(t('downloadFailed'))}</p>`; return; }
+  render();
+  const sp = isNative && plugin('SplashScreen'); if (sp) try { sp.hide(); } catch {}
+}
+start();
