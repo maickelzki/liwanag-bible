@@ -22,16 +22,36 @@ const DEFAULTS = {
 function load() {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return JSON.parse(raw);
+    const d = raw && JSON.parse(raw);
+    if (d && typeof d === 'object' && !Array.isArray(d)) return d;
   } catch {}
   return {};
 }
 
+// Checks saved settings, so damaged storage falls back to safe defaults instead of breaking the app.
+function cleanSettings(x) {
+  const o = { ...DEFAULTS };
+  if (!x || typeof x !== 'object') return o;
+  const num = (v, lo, hi, d) => (typeof v === 'number' && v >= lo && v <= hi) ? v : d;
+  const bool = (v, d) => typeof v === 'boolean' ? v : d;
+  if (x.lang === null || (typeof x.lang === 'string' && /^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$/.test(x.lang))) o.lang = x.lang;
+  if (['auto', 'light', 'sepia', 'dark'].includes(x.theme)) o.theme = x.theme;
+  if (['serif', 'sans'].includes(x.font)) o.font = x.font;
+  o.size = num(x.size, 16, 48, DEFAULTS.size);
+  o.spacing = num(x.spacing, 1.3, 2.4, DEFAULTS.spacing);
+  o.rate = num(x.rate, 0.5, 1.5, DEFAULTS.rate);
+  for (const k of ['redLetters', 'verseNumbers', 'autoNext', 'keepAwake']) o[k] = bool(x[k], DEFAULTS[k]);
+  if (typeof x.voice === 'string' && x.voice.length <= 200) o.voice = x.voice;
+  if (typeof x.tr === 'string' && /^[\w.-]{1,40}$/.test(x.tr)) o.tr = x.tr;
+  if (x.pos && typeof x.pos.b === 'string' && /^[A-Z0-9]{2,4}$/.test(x.pos.b) && Number.isInteger(x.pos.c) && x.pos.c > 0 && x.pos.c < 200) o.pos = { b: x.pos.b, c: x.pos.c };
+  return o;
+}
 const data = load();
-data.settings = { ...DEFAULTS, ...(data.settings || {}) };
-data.bookmarks = data.bookmarks || [];   // {id, tr, b, c, v, at}
-data.highlights = data.highlights || []; // {id, tr, b, c, sv, so, ev, eo, color, at}
-data.installed = data.installed || [];   // [{id, name, short, lang, license, size}]
+data.settings = cleanSettings(data.settings);
+const list = v => Array.isArray(v) ? v.filter(x => x && typeof x === 'object') : [];
+data.bookmarks = list(data.bookmarks);   // {id, tr, b, c, v, at}
+data.highlights = list(data.highlights); // {id, tr, b, c, sv, so, ev, eo, color, at}
+data.installed = list(data.installed);   // [{id, name, short, lang, license, size}]
 
 let timer = null;
 function save() {

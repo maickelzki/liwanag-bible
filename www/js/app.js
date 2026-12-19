@@ -780,14 +780,21 @@ document.addEventListener('click', async e => {
   const dl = e.target.closest('[data-dl]'); if (dl) download(dl.dataset.dl);
 });
 
+const MAX_DL = 80e6; // no Bible is near this size; stops a broken download from filling the phone
 async function fetchJson(url, onProgress) {
   try {
     const r = await fetch(url);
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const total = +r.headers.get('content-length') || 0;
+    if (total > MAX_DL) throw new Error('too big');
     if (!r.body || !total) return await r.json();
     const reader = r.body.getReader(); const parts = []; let got = 0;
-    for (;;) { const { done, value } = await reader.read(); if (done) break; parts.push(value); got += value.length; onProgress(Math.min(.95, got / total)); }
+    for (;;) {
+      const { done, value } = await reader.read(); if (done) break;
+      parts.push(value); got += value.length;
+      if (got > MAX_DL) { reader.cancel(); throw new Error('too big'); }
+      onProgress(Math.min(.95, got / total));
+    }
     const all = new Uint8Array(got); let o = 0; for (const p of parts) { all.set(p, o); o += p.length; }
     return JSON.parse(new TextDecoder().decode(all));
   } catch (err) {
