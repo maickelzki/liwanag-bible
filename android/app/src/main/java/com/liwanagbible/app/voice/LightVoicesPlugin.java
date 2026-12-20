@@ -240,6 +240,10 @@ public class LightVoicesPlugin extends Plugin {
             GenerationConfig g = new GenerationConfig();
             g.setSid(0);
             g.setSpeed(rate);
+            // Not used by these voices; set to empty values rather than left unset for the native side.
+            g.setReferenceAudio(new float[0]);
+            g.setReferenceText("");
+            g.setExtra(new java.util.HashMap<>());
             int[] cps = s.codePoints().toArray();
             g.setPhonemeCodepoints(new int[][] {cps});
             GeneratedAudio audio = engine.generateWithConfig("", g);
