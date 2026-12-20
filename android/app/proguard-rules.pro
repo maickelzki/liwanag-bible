@@ -19,3 +19,6 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# The voice engine's native code reads these classes' fields by name.
+-keep class com.k2fsa.sherpa.onnx.** { *; }

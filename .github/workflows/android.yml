@@ -21,6 +21,13 @@ jobs:
       - run: npm ci
       - run: node tools/verify-kjv.mjs www/data/kjv.json
       - run: node tools/make-widget-verses.mjs
+      - name: Check the downloadable voices' text reader on every KJV verse
+        run: |
+          mkdir -p /tmp/phc && node tools/voice/kjv-verses.mjs www/data/kjv.json /tmp/phc/verses.txt
+          javac -d /tmp/phc android/app/src/main/java/com/liwanagbible/app/voice/Phonemizer.java tools/voice/PhonemizerCheck.java
+          java -cp /tmp/phc PhonemizerCheck android/app/src/main/assets/voice/en-lexicon.txt android/app/src/main/assets/voice/tokens.txt /tmp/phc/verses.txt
+      - name: Voice engine (sherpa-onnx 2.0.4, checked by SHA-256)
+        run: sh tools/voice/get-engine.sh
       - run: npx cap sync android
       - name: Test APK
         working-directory: android

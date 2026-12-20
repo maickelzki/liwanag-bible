@@ -13,6 +13,14 @@ A free Bible app for Android and iPhone (Capacitor 9). The whole app is plain HT
 `node tools/verify-kjv.mjs www/data/kjv.json [reference files...]` checks verse counts, words-of-Jesus marks,
 and the file's SHA-256 against `tools/kjv.sha256`. It fails the build if anything differs.
 
+## Downloadable English voices (Android)
+Three Piper voices trained on public-domain recordings (Kristin, Linda from LJ Speech, Norman), about 64 MB each,
+downloaded in the app from Hugging Face and checked against their SHA-256. They are read on the phone by
+sherpa-onnx 2.0.4 (Apache-2.0, no espeak-ng), which `tools/voice/get-engine.sh` fetches for the build.
+- `android/app/src/main/assets/voice/en-lexicon.txt`: how each word is said. Made by `tools/voice/make-lexicon.py`
+  (needs `pip install piper-tts`, run on a computer only) so every KJV word is in it.
+- `.../voice/Phonemizer.java` turns text into the voices' sounds; `tools/voice/PhonemizerCheck.java` checks every KJV verse in the build.
+
 ## Building
 Needs Node 24.
 ```

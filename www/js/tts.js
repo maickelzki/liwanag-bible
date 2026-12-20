@@ -11,8 +11,11 @@ const web = !isNative && 'speechSynthesis' in window ? window.speechSynthesis : 
 
 export const available = !!(native || web);
 export const platform = cap && cap.getPlatform ? cap.getPlatform() : 'web';
-let setup = null;
-if (isNative && platform === 'android') { try { setup = cap.registerPlugin('VoiceSetup'); } catch {} }
+let setup = null, light = null;
+if (isNative && platform === 'android') {
+  try { setup = cap.registerPlugin('VoiceSetup'); } catch {}
+  try { light = cap.registerPlugin('LightVoices'); } catch {}
+}
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
 // ISO 639-3 (used by the Bible catalog) -> BCP-47 for voices
@@ -50,8 +53,30 @@ export async function voices() {
     list = web.getVoices();
     voicesCache = list.map((v, i) => ({ id: v.voiceURI, name: v.name, lang: v.lang, idx: i, network: v.localService === false }));
   } else voicesCache = [];
+  for (const v of await lightVoices()) if (v.installed) voicesCache.push({ id: LIGHT + v.id, name: v.name, lang: 'en-US', idx: -1, light: true, gender: v.gender, installed: true });
   return voicesCache;
 }
+
+// ---------- downloadable English voices (Android) ----------
+// Free public-domain voices the app downloads once (about 64 MB each) and reads with on the phone.
+// Their ids in the voice list start with "light:". Words don't light up with them.
+export const LIGHT = 'light:';
+export const lightAvailable = !!light;
+export const isLight = id => typeof id === 'string' && id.startsWith(LIGHT);
+export async function lightVoices() {
+  if (!light) return [];
+  try { return (await light.catalog()).voices || []; } catch { return []; }
+}
+let progressCb = null;
+if (light && light.addListener) { try { light.addListener('progress', p => { if (progressCb && p) progressCb(p.id, p.done, p.total); }); } catch {} }
+export function onLightProgress(cb) { progressCb = cb; }
+// Resolves when the voice is ready; rejects with 'space', 'network', 'check', 'cancelled' or 'busy'.
+export async function lightDownload(id) {
+  try { await light.download({ id }); } catch (e) { throw new Error(e && e.code ? e.code : 'network'); }
+  voicesCache = null;
+}
+export async function lightCancel(id) { try { await light.cancel({ id }); } catch {} }
+export async function lightRemove(id) { try { await light.remove({ id }); } catch {} voicesCache = null; }
 export function voicesFor(all, langTag) {
   const base = langTag.split('-')[0].toLowerCase();
   const alt = base === 'fil' ? ['fil', 'tl'] : [base];
@@ -89,12 +114,24 @@ if (native && native.addListener) {
 let token = 0;
 export async function stop() {
   token++;
+  try { if (light) await light.stop(); } catch {}
   try { if (native) await native.stop(); else if (web) web.cancel(); } catch {}
 }
 
 // Speak one piece of text; resolves when finished (or rejects with 'stopped').
 export async function speak(text, { lang = 'en-US', rate = 1, voice = '' } = {}) {
   const my = ++token;
+  if (isLight(voice)) {
+    // A downloaded voice reads the whole text itself. If it was deleted, the phone's voice reads instead.
+    const have = (await voices()).some(v => v.id === voice);
+    if (have) {
+      try { await light.speak({ voice: voice.slice(LIGHT.length), text, rate }); }
+      catch (e) { throw new Error(my !== token || (e && e.code) === 'stopped' ? 'stopped' : 'voice'); }
+      if (my !== token) throw new Error('stopped');
+      return;
+    }
+    voice = '';
+  }
   let cursor = 0;
   for (const part of chunks(text)) {
     if (my !== token) throw new Error('stopped');
@@ -126,6 +163,7 @@ export async function speak(text, { lang = 'en-US', rate = 1, voice = '' } = {})
 // Is there a voice that can read this language? Returns
 // { ok: true } or { ok: false, reason: 'noSpeech' | 'noEngine' | 'noLang' }.
 export async function check(lang) {
+  if (lang.toLowerCase().startsWith('en') && (await voices()).some(v => v.light)) return { ok: true, lang };
   if (!native && !web) return { ok: false, reason: 'noSpeech' };
   if (native) {
     const tags = [lang, lang.split('-')[0]];

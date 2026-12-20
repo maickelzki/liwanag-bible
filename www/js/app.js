@@ -749,10 +749,11 @@ async function ensureVoice() {
 }
 // The voices the phone has for one language, with a "listen" button for each.
 function voiceLabel(v, n) {
-  if (TTS.platform !== 'android') return v.name;
+  if (v.light || TTS.platform !== 'android') return v.name;
   return t('voiceN', n);
 }
 function voiceDetails(v) {
+  if (v.light) return [v.gender === 'm' ? t('lvMan') : t('lvWoman'), t('lvSub'), t('offline'), t('lvNoWords')].join(' · ');
   const parts = [];
   try { const region = new Intl.Locale(v.lang).region; if (region) parts.push(new Intl.DisplayNames([lang(), 'en'], { type: 'region' }).of(region)); } catch {}
   if (typeof v.quality === 'number') parts.push(v.quality >= 500 ? t('qVeryHigh') : v.quality >= 400 ? t('qHigh') : v.quality >= 300 ? t('qNormal') : t('qLow'));
@@ -764,14 +765,60 @@ function voiceDetails(v) {
 async function drawVoiceList(tag) {
   const all = await TTS.voices();
   const box = $('#vlist'); if (!box) return;
-  const vs = TTS.voicesFor(all, tag).slice().sort((a, b) =>
+  const vs = TTS.voicesFor(all, tag).slice().sort((a, b) => (!!b.light - !!a.light) ||
     ((b.installed !== false) - (a.installed !== false)) || (!!a.network - !!b.network) || ((b.quality || 0) - (a.quality || 0)) || String(a.lang).localeCompare(String(b.lang)) || String(a.id).localeCompare(String(b.id)));
   const cur = chosenVoice(tag);
   const row = (id, label, sub) => `<div class="vrow"><button class="vpick" role="radio" aria-checked="${cur === id}" data-voice="${esc(id)}">
       <span class="dot" aria-hidden="true"></span><span class="vtxt"><span class="vname">${esc(label)}</span>${sub ? `<span class="vsub">${esc(sub)}</span>` : ''}</span></button>
       <button class="btn small vplay" data-try="${esc(id)}" aria-label="${esc(t('tryVoice', label))}">${icon('play')}</button></div>`;
-  box.innerHTML = row('', t('defaultVoice'), '') + vs.map((v, i) => row(v.id, voiceLabel(v, i + 1), voiceDetails(v))).join('')
+  let n = 0;
+  box.innerHTML = row('', t('defaultVoice'), '') + vs.map(v => row(v.id, voiceLabel(v, v.light ? 0 : ++n), voiceDetails(v))).join('')
     + (vs.length ? '' : `<p class="small">${esc(t('noVoicesYet', voiceLangName(tag)))}</p>`);
+}
+// ---------- downloadable English voices (Android) ----------
+const lvState = {};   // voice id -> percent downloaded, while downloading
+async function drawLightList() {
+  const box = $('#lvlist'); if (!box) return;
+  const list = await TTS.lightVoices();
+  box.innerHTML = list.map(v => {
+    const pct = lvState[v.id];
+    const sub = `${v.gender === 'm' ? t('lvMan') : t('lvWoman')} · ${t('lvMB', Math.round(v.bytes / 1e6))}`;
+    const btn = v.installed ? `<button class="btn small" data-lvdel="${esc(v.id)}">${esc(t('lvDel'))}</button>`
+      : pct != null ? `<button class="btn small" data-lvcancel="${esc(v.id)}">${esc(t('lvCancel'))}</button>`
+      : `<button class="btn small primary" data-lvget="${esc(v.id)}">${icon('download', t('lvGet'))}</button>`;
+    return `<div class="vrow"><span class="vtxt"><span class="vname">${esc(v.name)}</span><span class="vsub" ${pct != null ? `id="lvp-${esc(v.id)}" role="status"` : ''}>${esc(pct != null ? t('lvGetting', pct) : sub)}</span></span>${btn}</div>`;
+  }).join('');
+}
+TTS.onLightProgress((id, done, total) => {
+  if (lvState[id] == null || !total) return;
+  lvState[id] = Math.min(99, Math.floor(done * 100 / total));
+  const el = document.getElementById('lvp-' + id); if (el) el.textContent = t('lvGetting', lvState[id]);
+});
+async function getLightVoice(id) {
+  if (lvState[id] != null) return;
+  const v = (await TTS.lightVoices()).find(x => x.id === id); if (!v) return;
+  lvState[id] = 0; drawLightList();
+  try {
+    await TTS.lightDownload(id);
+    delete lvState[id];
+    chooseVoice(TTS.LIGHT + id, 'en-US');
+    toast(t('lvReady', v.name), 5000);
+  } catch (e) {
+    delete lvState[id];
+    if (e.message === 'space') alertBox(t('lvSpace'));
+    else if (e.message !== 'cancelled') toast(t('lvFail'), 6000);
+  }
+  delete voiceOk[voiceLang()];
+  drawLightList(); drawVoiceList(voiceLang());
+}
+async function deleteLightVoice(id) {
+  const v = (await TTS.lightVoices()).find(x => x.id === id); if (!v) return;
+  if (!(await confirmBox(t('lvDelAsk', v.name), t('lvDel')))) return;
+  if (st.speak) stopSpeaking();
+  await TTS.lightRemove(id);
+  if (chosenVoice('en-US') === TTS.LIGHT + id) chooseVoice('', 'en-US');
+  delete voiceOk[voiceLang()];
+  drawLightList(); drawVoiceList(voiceLang());
 }
 async function tryVoice(id) {
   const tag = await ensureVoice(); if (!tag) return;
@@ -1200,6 +1247,8 @@ async function renderSettings() {
   <div class="set">
     <div class="row col"><span class="lbl" id="vlist-h">${esc(t('voicesFor', voiceLangName(vlang)))}</span>
       <div class="vlist" id="vlist" role="radiogroup" aria-labelledby="vlist-h"><p class="small">${esc(t('voiceChecking'))}</p></div></div>
+    ${TTS.lightAvailable ? `<div class="row col"><span class="lbl">${esc(t('lvTitle'))}</span><p class="small" style="margin:0">${esc(t('lvText'))}</p>
+      <div class="vlist" id="lvlist"></div></div>` : ''}
     <div class="row"><label for="s_rate">${esc(t('speed'))}</label><span class="val" id="v_rate">${(+set.rate).toFixed(2)}×</span>
       <input type="range" id="s_rate" min="0.5" max="1.5" step="0.05" value="${set.rate}"></div>
     ${sw('autoNext', t('autoNext'))}${sw('followWords', t('followWords'))}
@@ -1236,6 +1285,7 @@ async function renderSettings() {
       ${S.installedList().map(x => `<li>${esc(x.name)}: ${esc(x.lic || '')}${x.url ? ` · <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(t('source'))}</a>` : ''}</li>`).join('')}
       <li>Downloads: Free Use Bible API (bible.helloao.org) by AO Lab.</li>
       <li>Commentaries: Jamieson, Fausset &amp; Brown (1871) and Matthew Henry (1706–1721), public domain, from the Free Use Bible API.</li>
+      ${TTS.lightAvailable ? '<li>Downloadable English voices Kristin, Linda (LJ Speech) and Norman: Piper voices trained on public-domain recordings, downloaded from Hugging Face. They are read on the phone by sherpa-onnx (Apache-2.0) and ONNX Runtime (MIT).</li>' : ''}
       <li>Letters: Literata and Atkinson Hyperlegible (SIL Open Font License).</li>
     </ul>
   </div>`;
@@ -1250,6 +1300,7 @@ async function renderSettings() {
   });
   // voices for the language of the Bible being read
   drawVoiceList(vlang);
+  drawLightList();
   if (TTS.platform === 'android') TTS.widgetStatus().then(w => {
     const r = $('#wrow'); if (r && w && w.placed) r.insertAdjacentHTML('beforeend', `<p class="small" style="margin:0">${esc(t('widgetPlaced'))}</p>`);
     const sel = $('#s_wevery'); if (sel && w && w.every) sel.value = String(w.every);
@@ -1280,6 +1331,9 @@ document.addEventListener('click', async e => {
   if (vp) { chooseVoice(vp.dataset.voice); document.querySelectorAll('[data-voice]').forEach(b => b.setAttribute('aria-checked', b === vp)); tryVoice(vp.dataset.voice); return; }
   const vt = e.target.closest('[data-try]');
   if (vt) { tryVoice(vt.dataset.try); return; }
+  const lg = e.target.closest('[data-lvget]'); if (lg) { getLightVoice(lg.dataset.lvget); return; }
+  const lc = e.target.closest('[data-lvcancel]'); if (lc) { TTS.lightCancel(lc.dataset.lvcancel); return; }
+  const ld = e.target.closest('[data-lvdel]'); if (ld) { deleteLightVoice(ld.dataset.lvdel); return; }
   const id = e.target.closest('button')?.id;
   if (id === 'planbtn') { openPlan(); return; }
   if (id === 'checkupd') { toast(t('updChecking'), 2000); checkForUpdate(true); return; }
