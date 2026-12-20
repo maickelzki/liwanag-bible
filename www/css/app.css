@@ -47,8 +47,8 @@ svg.i { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-widt
 /* ---------- layout ---------- */
 #app { min-height: 100%; display: flex; flex-direction: column; }
 .top {
-  position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--paper) 94%, transparent);
-  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); border-bottom: 1px solid var(--line);
+  position: sticky; top: 0; z-index: 20; background: var(--paper);
+  border-bottom: 1px solid var(--line); /* solid, not blurred: a blur behind the top bar makes scrolling slow on phones */
   padding: calc(var(--sat) + 6px) calc(var(--sar) + 10px) 6px calc(var(--sal) + 10px);
 }
 .top-in { max-width: 860px; margin: 0 auto; display: flex; align-items: center; gap: 8px; min-height: 48px; }
@@ -286,3 +286,8 @@ dialog .btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 1
   box-shadow: 0 6px 24px rgba(0,0,0,.18); max-width: 560px; margin: 0 auto; }
 .updbar p { margin: 0 0 8px; font-size: 18px; font-weight: 700; }
 .updbar .btns { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+
+/* faster taps and scrolling on phones */
+html { -webkit-tap-highlight-color: transparent; }
+button, .v { touch-action: manipulation; }
+.chapter { contain: layout style; }

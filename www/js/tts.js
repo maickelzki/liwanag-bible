@@ -153,3 +153,4 @@ export async function getVoice(reason) {
 export async function openEngineSettings() { if (!setup) return false; try { return !!(await setup.openEngineSettings()).opened; } catch { return false; } }
 export async function widgetStatus() { if (!setup) return null; try { return await setup.widgetStatus(); } catch { return null; } }
 export async function pinWidget() { if (!setup) return false; try { return !!(await setup.pinWidget()).asked; } catch { return false; } }
+export async function openTestBuilds() { if (!setup) return false; try { return !!(await setup.openTestBuilds()).opened; } catch { return false; } }

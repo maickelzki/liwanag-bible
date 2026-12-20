@@ -29,6 +29,7 @@ import java.util.Set;
 public class VoiceSetupPlugin extends Plugin {
 
     private static final String ENGINE_PACKAGE = "com.google.android.tts";
+    private static final String TEST_BUILDS_PAGE = "https://github.com/maickelzki/liwanag-bible/releases";
 
     @PluginMethod
     public void status(PluginCall call) {
@@ -179,6 +180,14 @@ public class VoiceSetupPlugin extends Plugin {
             }
         } catch (Exception ignored) {}
         ret.put("asked", asked);
+        call.resolve(ret);
+    }
+
+    /** Test builds only: opens the page that lists the test builds, in the phone's browser. */
+    @PluginMethod
+    public void openTestBuilds(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("opened", tryStart(new Intent(Intent.ACTION_VIEW, Uri.parse(TEST_BUILDS_PAGE))));
         call.resolve(ret);
     }
 

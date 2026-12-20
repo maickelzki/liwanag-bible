@@ -145,6 +145,7 @@ async function useTranslation(id) {
   try { st.tr = await loadTranslation(id); }
   catch { st.tr = await loadTranslation('KJV'); id = 'KJV'; }
   set.tr = id;
+  prepareSearch(st.tr);
   // keep the position if the book exists here
   if (!bookOf(set.pos.b)) set.pos = { b: st.tr.books[0].id, c: 1 };
   else if (set.pos.c > bookOf(set.pos.b).ch.length) set.pos = { b: set.pos.b, c: 1 };
@@ -210,6 +211,7 @@ function renderRead() {
     <button class="pill" id="trpick" aria-label="${esc(t('bibles'))}"><span class="t">${esc(st.tr.short || st.tr.id)}</span></button>
     <button class="icon-btn" id="aa" aria-label="${esc(t('textSize'))}">${icon('text')}</button>`;
   const hl = S.highlightsFor(st.tr.id, b, c);
+  const marked = new Set(S.bookmarks().filter(x => x.b === b && x.c === c).map(x => String(x.v)));
   let h = `<article class="chapter ${set.redLetters ? 'red' : ''} ${set.verseNumbers ? '' : 'no-nums'}" dir="${esc(st.tr.dir || 'ltr')}" lang="${esc(langTag(st.tr.lang))}" id="chapter">`;
   h += `<h2 class="ch-title"><span class="bk">${esc(bk.name)}</span><span class="no">${c}</span></h2>`;
   h += `<p class="cm-row"><button class="pill cm-open" id="cmopen">${icon('notes', t('commentary'))}</button></p>`;
@@ -221,7 +223,7 @@ function renderRead() {
     const cls = ['v'];
     if (paras.has(n) && i > 0) cls.push('para');
     if (st.sel.has(i)) cls.push('sel');
-    if (S.isBookmarked(st.tr.id, b, c, n)) cls.push('bm');
+    if (marked.has(String(n))) cls.push('bm');
     if (st.speak && st.speak.b === b && st.speak.c === c && st.speak.i === i) cls.push('speaking');
     const pm = paras.has(n) && i > 0 && st.tr.id === 'KJV' ? '<span class="pm" aria-hidden="true">¶</span>' : '';
     h += `<span class="${cls.join(' ')}" data-i="${i}"><span class="n">${esc(n)}</span>${pm}<span class="tx">${verseHtml(text, i, ch.j && ch.j[n], hl)}</span> </span>`;
@@ -710,6 +712,16 @@ function renderPlayer() {
 
 // ---------- search ----------
 const fold = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+// Search text with accents removed, made once per Bible (in small pieces while the phone is idle),
+// so a search doesn't redo this work for 31,000 verses every time.
+const folded = new WeakMap();
+function foldedOf(ch) { let f = folded.get(ch); if (!f) { f = ch.v.map(fold); folded.set(ch, f); } return f; }
+function prepareSearch(tr) {
+  const jobs = []; for (const bk of tr.books) for (const ch of bk.ch) jobs.push(ch);
+  const idle = window.requestIdleCallback || (f => setTimeout(() => f({ timeRemaining: () => 8 }), 50));
+  const step = dl => { while (jobs.length && dl.timeRemaining() > 2) foldedOf(jobs.pop()); if (jobs.length && st.tr === tr) idle(step); };
+  idle(step);
+}
 function doSearch(q, scope) {
   const words = fold(q).split(/[\s,.;:!?"“”]+/).filter(Boolean);
   const res = [];
@@ -718,8 +730,7 @@ function doSearch(q, scope) {
     if (scope === 'ot' && NT.has(bk.id)) continue;
     if (scope === 'nt' && !NT.has(bk.id)) continue;
     if (scope === 'book' && bk.id !== set.pos.b) continue;
-    bk.ch.forEach((ch, ci) => ch.v.forEach((v, i) => {
-      const f = fold(v);
+    bk.ch.forEach((ch, ci) => foldedOf(ch).forEach((f, i) => {
       if (words.every(w => f.includes(w))) res.push([bk.id, ci + 1, i]);
     }));
   }
@@ -1145,30 +1156,54 @@ document.addEventListener('keydown', e => {
 });
 
 // ---------- new version ----------
-// Asks Google Play or the App Store, at most once a day, whether a newer Liwanag Bible is out.
-// This only works for the app installed from a store; a test APK has nothing to ask.
+// Store installs: asks Google Play or the App Store, at most once a day, whether a newer version is out.
+// Test builds (installed from a .apk file): looks at the list of test builds on GitHub. That list can only
+// be read while the project is public; while it is private, "Check for updates" opens the list instead.
 const UPDATE_EVERY = 24 * 3600e3;
+const BUILDS_API = 'https://api.github.com/repos/maickelzki/liwanag-bible/releases?per_page=10';
+async function installedVersionCode() {
+  try { const i = await plugin('App').getInfo(); return +i.build || 0; } catch { return 0; }
+}
+async function newerTestBuild() {
+  const mine = await installedVersionCode(); if (!mine) return null;
+  const r = await fetch(BUILDS_API, { headers: { Accept: 'application/vnd.github+json' } });
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const list = await r.json();
+  const nums = (Array.isArray(list) ? list : []).map(x => /^test-build-(\d{1,7})$/.exec(x && x.tag_name || '')).filter(Boolean).map(m => +m[1]);
+  const best = Math.max(0, ...nums);
+  return best > mine ? best : null;
+}
 async function checkForUpdate(manual = false) {
   const U = isNative && plugin('AppUpdate');
   if (!U || !U.getAppUpdateInfo) { if (manual) toast(t('updStoreOnly'), 6000); return; }
   if (!manual && Date.now() - (set.updateChecked || 0) < UPDATE_EVERY) return;
+  set.updateChecked = Date.now();
   try {
     const info = await U.getAppUpdateInfo();
-    set.updateChecked = Date.now();
-    if (info && info.updateAvailability === 2) showUpdateBar(info);       // 2 = update available
-    else if (manual) toast(info && info.updateAvailability === 1 ? t('updNone') : t('updStoreOnly'), 5000);
-  } catch { if (manual) toast(t('updStoreOnly'), 6000); }
+    if (info && info.updateAvailability === 2) return showUpdateBar(info);       // 2 = update available
+    if (info && info.updateAvailability === 1) { if (manual) toast(t('updNone'), 5000); return; }
+  } catch { /* not installed from a store: a test build */ }
+  if (TTS.platform !== 'android') { if (manual) toast(t('updStoreOnly'), 6000); return; }
+  try {
+    const n = await newerTestBuild();
+    if (n) return showUpdateBar({ testBuild: n });
+    if (manual) toast(t('updNone'), 5000);
+  } catch {
+    // The list of test builds is private, so the app can't read it. Show it in the browser instead.
+    if (manual) { const v = await installedVersionCode(); toast(t('updTestPrivate', v), 7000); setTimeout(() => TTS.openTestBuilds(), 1500); }
+  }
 }
 function showUpdateBar(info) {
   if ($('#updbar')) return;
   const bar = document.createElement('div');
   bar.id = 'updbar'; bar.className = 'updbar'; bar.setAttribute('role', 'status');
-  bar.innerHTML = `<p>${esc(t('updTitle'))}</p><div class="btns"><button class="btn small" data-upd="later">${esc(t('updLater'))}</button><button class="btn small primary" data-upd="go">${icon('download', t('updNow'))}</button></div>`;
+  bar.innerHTML = `<p>${esc(info.testBuild ? t('updTestReady', info.testBuild) : t('updTitle'))}</p><div class="btns"><button class="btn small" data-upd="later">${esc(t('updLater'))}</button><button class="btn small primary" data-upd="go">${icon('download', t('updNow'))}</button></div>`;
   document.body.appendChild(bar);
   bar.addEventListener('click', async e => {
     const b = e.target.closest('[data-upd]'); if (!b) return;
     bar.remove();
     if (b.dataset.upd !== 'go') return;
+    if (info.testBuild) { if (!(await TTS.openTestBuilds())) toast(t('updStoreOnly'), 6000); return; }
     const U = plugin('AppUpdate');
     try { if (TTS.platform === 'android' && info.immediateUpdateAllowed) await U.performImmediateUpdate(); else await U.openAppStore(); }
     catch { try { await U.openAppStore(); } catch { toast(t('updStoreOnly'), 6000); } }
