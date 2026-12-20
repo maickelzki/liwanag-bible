@@ -14,6 +14,8 @@ const DEFAULTS = {
   rate: 1,               // narrator speed
   voices: {},            // chosen voice per language, e.g. { en: 'en-us-x-iol-local' }; none = phone's default
   autoNext: true,
+  commentary: 'jamieson-fausset-brown', // which commentary to show first
+  updateChecked: 0,      // last time the app looked for a new version in the store
   keepAwake: false,
   tr: 'KJV',             // current translation id
   pos: { b: 'GEN', c: 1 },
@@ -41,6 +43,8 @@ function cleanSettings(x) {
   o.spacing = num(x.spacing, 1.3, 2.4, DEFAULTS.spacing);
   o.rate = num(x.rate, 0.5, 1.5, DEFAULTS.rate);
   for (const k of ['redLetters', 'verseNumbers', 'autoNext', 'keepAwake']) o[k] = bool(x[k], DEFAULTS[k]);
+  if (['jamieson-fausset-brown', 'matthew-henry'].includes(x.commentary)) o.commentary = x.commentary;
+  o.updateChecked = num(x.updateChecked, 0, 1e13, 0);
   o.voices = {};
   if (x.voices && typeof x.voices === 'object' && !Array.isArray(x.voices))
     for (const [k, v] of Object.entries(x.voices)) if (/^[a-z]{2,3}$/.test(k) && typeof v === 'string' && v.length <= 200) o.voices[k] = v;

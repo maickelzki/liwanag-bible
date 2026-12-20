@@ -1,0 +1,68 @@
+const fetches = []; let offline = false;
+import { JSDOM } from 'jsdom';
+import fs from 'fs';
+import 'fake-indexeddb/auto';
+const W = '/home/user/bible-app/www/';
+const html = fs.readFileSync(W + 'index.html', 'utf8').replace(/<script type="module".*?<\/script>/, '');
+const dom = new JSDOM(html, { url: 'https://example.test/', pretendToBeVisual: true });
+const w = dom.window;
+w.matchMedia = q => ({ matches: false, addEventListener() {} });
+w.HTMLElement.prototype.scrollIntoView = function () {};
+w.scrollTo = () => {}; w.indexedDB = globalThis.indexedDB;
+w.HTMLDialogElement && (w.HTMLDialogElement.prototype.showModal = function () { this.setAttribute('open', ''); });
+w.HTMLDialogElement && (w.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open'); });
+const spoken = [];
+class U { constructor(t) { this.text = t; } }
+w.SpeechSynthesisUtterance = U;
+w.speechSynthesis = { getVoices: () => [{ voiceURI: 'v1', name: 'Test', lang: 'en-US' }], speak(u) { spoken.push(u.text); setTimeout(() => u.onend && u.onend(), 1); }, cancel() {} };
+for (const k of ['window', 'document', 'navigator', 'localStorage', 'matchMedia', 'getComputedStyle', 'requestAnimationFrame', 'HTMLElement', 'Node', 'MutationObserver', 'MessageEvent', 'SpeechSynthesisUtterance', 'speechSynthesis', 'innerHeight', 'indexedDB', 'location', 'TextDecoder'])
+  try { if (k === 'indexedDB') continue; Object.defineProperty(globalThis, k, { value: w[k] ?? globalThis[k], configurable: true, writable: true }); } catch (e) { console.log('skip', k); }
+globalThis.requestAnimationFrame = f => setTimeout(f, 0);
+globalThis.innerHeight = 800;
+globalThis.fetch = async u => {
+  const cm = String(u).match(/api\/c\/([a-z-]+)\/([A-Z0-9]+)\/(\d+)\.json$/);
+  if (cm) {
+    fetches.push(cm[1] + ' ' + cm[2] + ' ' + cm[3]);
+    if (offline) throw new Error('offline');
+    const f = cm[2] === 'JHN' && cm[3] === '3' ? (cm[1] === 'matthew-henry' ? new URL('./fixtures/henry-john-3.json', import.meta.url) : new URL('./fixtures/jfb-john-3.json', import.meta.url)) : null;
+    if (!f) return { ok: false, status: 404, json: async () => ({}), headers: { get: () => null } };
+    const b = fs.readFileSync(f);
+    return { ok: true, status: 200, json: async () => JSON.parse(b), headers: { get: () => null } };
+  } const p = String(u).startsWith('https://bible.helloao.org/api/eng_kjv/complete.json') ? '/tmp/dl/kjv/eng_kjv.json' : W + String(u); const b = fs.readFileSync(p); return { ok: true, status: 200, json: async () => JSON.parse(b), headers: { get: () => null } }; };
+await import(W + 'js/app.js');
+await new Promise(r => setTimeout(r, 400));
+const $ = s => w.document.querySelector(s);
+const $$ = s => [...w.document.querySelectorAll(s)];
+const click = el => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const goJohn3 = async () => { click($('#pick')); await sleep(100); if (!$('[data-book="JHN"]')) { click($('[data-tab="nt"]')); await sleep(50); } click($('[data-book="JHN"]')); await sleep(100); click($('[data-ch="3"]')); await sleep(200); };
+await goJohn3();
+console.log('chapter:', $('#pick').textContent.trim(), '| commentary button:', !!$('#cmopen'));
+click($('#cmopen')); await sleep(400);
+console.log('title:', $('.overlay h1').textContent);
+console.log('notice:', $('.cm-note').textContent.slice(0, 80));
+console.log('sources:', $$('[data-src]').map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? ' *' : '')).join(' | '));
+console.log('JFB sections:', $$('.cm-e').length, '| first:', $('.cm-e h3').textContent, '|', $('.cm-e p').textContent.slice(0, 90));
+console.log('abbr written out:', /John 2:23/.test($('#cmbody').textContent), '| raw abbr left:', /\b(Joh|Kg2|Pe2) \d/.test($('#cmbody').textContent));
+console.log('credit:', $('.cm-credit').textContent);
+click($$('[data-src]')[1]); await sleep(400);
+console.log('Henry sections:', $$('.cm-e').length, '| headings:', $$('.cm-e h3').map(h => h.textContent).join(', '));
+console.log('Henry about:', $('.cm-e p').textContent.slice(0, 80));
+click($$('[data-src]')[0]); await sleep(300);
+click($('[data-close]')); await sleep(50);
+click($('.v[data-i="15"]')); await sleep(100);
+click($('[data-act="notes"]')); await sleep(400);
+const fl = $('.cm-e.flash'); console.log('verse 16 opens:', fl && fl.querySelector('h3').textContent);
+click($('[data-close]')); await sleep(50);
+click($('#nextch')); await sleep(200); click($('#cmopen')); await sleep(300); console.log('no data:', $('#cmbody').textContent.slice(0, 90));
+click($('[data-close]')); await sleep(50);
+offline = true; click($('#nextch')); await sleep(200); click($('#cmopen')); await sleep(300); console.log('offline:', $('#cmbody').textContent.slice(0, 90));
+click($('[data-close]')); await sleep(50);
+const before = fetches.length;
+await goJohn3();
+click($('#cmopen')); await sleep(300); console.log('cached John 3 offline works:', $$('.cm-e').length > 0, '| new fetches:', fetches.length - before);
+click($('[data-close]')); offline = false;
+click([...w.document.querySelectorAll('#nav button')].find(b => /Settings/.test(b.textContent))); await sleep(300);
+click($('#checkupd')); await sleep(300); console.log('update check in browser:', $$('#toast, .toast').map(x => x.textContent).join(' | '));
+click($('[data-nav="read"]')); await sleep(200); await goJohn3(); click($('.v[data-i="14"]')); await sleep(100); click($('[data-act="notes"]')); await sleep(300); console.log('verse 15 (no JFB note):', $('.cm-note:not([role])')?.textContent);
+process.exit(0);

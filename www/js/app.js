@@ -2,6 +2,7 @@ import { t, setLang, lang, guessLang, LANGS } from './i18n.js';
 import * as S from './store.js';
 import * as TTS from './tts.js';
 import { convertComplete, countVerses } from './convert.js';
+import * as CM from './commentary.js';
 
 const VERSION = '1.0.0';
 const API = 'https://bible.helloao.org/api';
@@ -19,7 +20,7 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const P = {
   book: '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
-  bookmark: '<path d="M6 3h12v18l-6-4-6 4z"/>',
+  bookmark: '<path d="M6 3h12v18l-6-4-6 4z"/>', notes: '<path d="M4 4h11a3 3 0 0 1 3 3v13H7a3 3 0 0 1-3-3z"/><path d="M8 9h6M8 13h6"/>',
   library: '<path d="M4 3v18M9 3v18M14 4l5 16M3 21h18"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   left: '<path d="m15 18-6-6 6-6"/>', right: '<path d="m9 18 6-6-6-6"/>', down: '<path d="m6 9 6 6 6-6"/>',
@@ -211,6 +212,7 @@ function renderRead() {
   const hl = S.highlightsFor(st.tr.id, b, c);
   let h = `<article class="chapter ${set.redLetters ? 'red' : ''} ${set.verseNumbers ? '' : 'no-nums'}" dir="${esc(st.tr.dir || 'ltr')}" lang="${esc(langTag(st.tr.lang))}" id="chapter">`;
   h += `<h2 class="ch-title"><span class="bk">${esc(bk.name)}</span><span class="no">${c}</span></h2>`;
+  h += `<p class="cm-row"><button class="pill cm-open" id="cmopen">${icon('notes', t('commentary'))}</button></p>`;
   if (ch.s) h += `<p class="ch-sub">${esc(ch.s)}</p>`;
   const paras = new Set(ch.p || []);
   ch.v.forEach((text, i) => {
@@ -285,6 +287,7 @@ document.addEventListener('click', e => {
   if (id === 'pick') return openBookPicker();
   if (id === 'trpick') return openTrPicker();
   if (id === 'aa') return openQuickText();
+  if (id === 'cmopen') return openCommentary(set.pos.b, set.pos.c);
   if (id === 'prevch' || id === 'nextch') {
     const p = nextPos(set.pos.b, set.pos.c, id === 'prevch' ? -1 : 1);
     if (p) openChapter(p.b, p.c);
@@ -322,6 +325,7 @@ function renderSheet() {
       <button class="btn" data-act="listen">${icon('speaker', t('playFromHere'))}</button>
       <button class="btn" data-act="copy">${icon('copy', t('copy'))}</button>
       <button class="btn" data-act="share">${icon('share', t('share'))}</button>
+      <button class="btn" data-act="notes">${icon('notes', t('commentary'))}</button>
     </div></div>`;
   requestAnimationFrame(() => el.classList.add('open'));
 }
@@ -346,6 +350,7 @@ async function onSheet(e) {
   else if (act === 'copy') { if (await copyText(selectedText())) toast(t('copied')); st.sel.clear(); renderRead(); }
   else if (act === 'share') { const txt = selectedText(); st.sel.clear(); renderRead(); shareText(txt); }
   else if (act === 'listen') { const i = idx[0]; st.sel.clear(); renderRead(); startSpeaking(b, c, i); }
+  else if (act === 'notes') { const n = verseNum(ch, idx[0]); st.sel.clear(); renderRead(); openCommentary(b, c, +n || null); }
 }
 
 // ---------- coloring part of a verse (text selection) ----------
@@ -399,6 +404,51 @@ function updateSelBar() {
   }
   bar.style.top = 'auto';
   bar.style.bottom = `calc(var(--nav-h) + var(--sab) + ${st.speak ? 96 : 14}px)`;
+}
+
+// ---------- commentary ----------
+// Well-known public-domain commentaries, quoted word for word and credited.
+// They are the writers' explanations, not the Bible text, and Christians differ on some points.
+function openCommentary(b, c, verse = null) {
+  const bk = bookOf(b); if (!bk) return;
+  const ch = chapterOf(b, c);
+  const src = () => CM.SOURCES.find(x => x.id === set.commentary) || CM.SOURCES[0];
+  const body = `<p class="cm-note" role="note">${esc(t('cmNotice'))}</p>
+    <div class="seg cm-src-pick" role="group" aria-label="${esc(t('cmSource'))}">${CM.SOURCES.map(x => `<button data-src="${esc(x.id)}" aria-pressed="${src().id === x.id}">${esc(x.name)} <span class="yr">(${esc(x.year)})</span></button>`).join('')}</div>
+    <div id="cmbody" class="cm-body" aria-live="polite"><p class="small">${esc(t('loading'))}</p></div>`;
+  const ov = overlay(`${t('commentary')} · ${bk.name} ${c}`, body, e => {
+    const sb = e.target.closest('[data-src]'); if (!sb) return;
+    set.commentary = sb.dataset.src;
+    ov.querySelectorAll('[data-src]').forEach(x => x.setAttribute('aria-pressed', x === sb));
+    load();
+  });
+  const versesIn = ch ? (ch.n ? Math.max(...ch.n.map(Number).filter(Number.isFinite)) : ch.v.length) : null;
+  let req = 0;
+  async function load() {
+    const my = ++req, s = src();
+    const box = ov.querySelector('#cmbody'); if (!box) return;
+    box.innerHTML = `<p class="small">${esc(t('loading'))}</p>`;
+    let data;
+    try { data = await CM.chapter(s.id, b, c, versesIn); }
+    catch { if (my === req) box.innerHTML = `<p class="empty">${esc(t('cmOffline'))}</p>`; return; }
+    if (my !== req) return;
+    if (!data) { box.innerHTML = `<p class="empty">${esc(t('cmNone', s.name))}</p>${credit(s)}`; return; }
+    const ps = arr => arr.map(p => `<p>${esc(p)}</p>`).join('');
+    let h = data.intro.length ? `<section class="cm-e"><h3>${esc(t('cmAbout'))}</h3>${ps(data.intro)}</section>` : '';
+    h += data.entries.map(e => `<section class="cm-e" data-from="${e.from}" data-to="${e.to}"><h3>${esc(e.from === e.to ? t('cmVerse', e.from) : t('cmVerses', e.from, e.to))}</h3>${ps(e.paras)}</section>`).join('');
+    box.innerHTML = h + credit(s);
+    if (verse) {
+      const hit = [...box.querySelectorAll('.cm-e[data-from]')].find(x => +x.dataset.from <= verse && verse <= +x.dataset.to);
+      if (hit) { hit.classList.add('flash'); hit.scrollIntoView({ block: 'start' }); }
+      else {
+        box.insertAdjacentHTML('afterbegin', `<p class="cm-note">${esc(t('cmNoVerse', verse))}</p>`);
+        const near = [...box.querySelectorAll('.cm-e[data-from]')].filter(x => +x.dataset.from < verse).pop();
+        if (near) near.scrollIntoView({ block: 'start' });
+      }
+    }
+  }
+  const credit = s => `<p class="cm-credit">${esc(t('cmCredit', s.full))}${lang() === 'en' ? '' : ' ' + esc(t('cmEnglish'))}</p>`;
+  load();
 }
 
 // ---------- pickers ----------
@@ -927,12 +977,14 @@ async function renderSettings() {
   <p class="section-h">${esc(t('about'))}</p>
   <div class="set" style="padding:12px 16px">
     <p style="margin:0 0 8px"><b>Liwanag Bible</b> · ${esc(t('version'))} <span id="appver">${VERSION}</span></p>
+    <p style="margin:0 0 12px"><button class="btn small" id="checkupd">${icon('download', t('checkUpd'))}</button></p>
     <p class="small" style="margin:0 0 8px">${esc(t('privacy'))}</p>
     <p class="small" style="margin:0 0 4px"><b>${esc(t('licenses'))}</b></p>
     <ul class="small" style="margin:0;padding-left:20px">
       <li>King James Version (1769): public domain. Text from eBible.org, checked against two other sources. In the United Kingdom the KJV is under Crown copyright.</li>
       ${S.installedList().map(x => `<li>${esc(x.name)}: ${esc(x.lic || '')}${x.url ? ` · <a href="${esc(x.url)}" target="_blank" rel="noopener">${esc(t('source'))}</a>` : ''}</li>`).join('')}
       <li>Downloads: Free Use Bible API (bible.helloao.org) by AO Lab.</li>
+      <li>Commentaries: Jamieson, Fausset &amp; Brown (1871) and Matthew Henry (1706–1721), public domain, from the Free Use Bible API.</li>
       <li>Letters: Literata and Atkinson Hyperlegible (SIL Open Font License).</li>
     </ul>
   </div>`;
@@ -973,6 +1025,7 @@ document.addEventListener('click', async e => {
   const vt = e.target.closest('[data-try]');
   if (vt) { tryVoice(vt.dataset.try); return; }
   const id = e.target.closest('button')?.id;
+  if (id === 'checkupd') { toast(t('updChecking'), 2000); checkForUpdate(true); return; }
   if (id === 'enginev') { if (!(await TTS.openEngineSettings())) toast(t('voiceOpenSettings'), 6000); return; }
   if (id === 'addwidget') {
     const w = await TTS.widgetStatus();
@@ -1079,6 +1132,7 @@ if (isNative) {
   // Coming back from the phone's voice screen: look again for new voices.
   App && App.addListener && App.addListener('resume', () => {
     TTS.resetVoices(); for (const k in voiceOk) delete voiceOk[k];
+    checkForUpdate();
     if (st.view === 'settings' && !$('dialog[open]')) renderSettings();
   });
 }
@@ -1090,6 +1144,37 @@ document.addEventListener('keydown', e => {
   }
 });
 
+// ---------- new version ----------
+// Asks Google Play or the App Store, at most once a day, whether a newer Liwanag Bible is out.
+// This only works for the app installed from a store; a test APK has nothing to ask.
+const UPDATE_EVERY = 24 * 3600e3;
+async function checkForUpdate(manual = false) {
+  const U = isNative && plugin('AppUpdate');
+  if (!U || !U.getAppUpdateInfo) { if (manual) toast(t('updStoreOnly'), 6000); return; }
+  if (!manual && Date.now() - (set.updateChecked || 0) < UPDATE_EVERY) return;
+  try {
+    const info = await U.getAppUpdateInfo();
+    set.updateChecked = Date.now();
+    if (info && info.updateAvailability === 2) showUpdateBar(info);       // 2 = update available
+    else if (manual) toast(info && info.updateAvailability === 1 ? t('updNone') : t('updStoreOnly'), 5000);
+  } catch { if (manual) toast(t('updStoreOnly'), 6000); }
+}
+function showUpdateBar(info) {
+  if ($('#updbar')) return;
+  const bar = document.createElement('div');
+  bar.id = 'updbar'; bar.className = 'updbar'; bar.setAttribute('role', 'status');
+  bar.innerHTML = `<p>${esc(t('updTitle'))}</p><div class="btns"><button class="btn small" data-upd="later">${esc(t('updLater'))}</button><button class="btn small primary" data-upd="go">${icon('download', t('updNow'))}</button></div>`;
+  document.body.appendChild(bar);
+  bar.addEventListener('click', async e => {
+    const b = e.target.closest('[data-upd]'); if (!b) return;
+    bar.remove();
+    if (b.dataset.upd !== 'go') return;
+    const U = plugin('AppUpdate');
+    try { if (TTS.platform === 'android' && info.immediateUpdateAllowed) await U.performImmediateUpdate(); else await U.openAppStore(); }
+    catch { try { await U.openAppStore(); } catch { toast(t('updStoreOnly'), 6000); } }
+  });
+}
+
 // ---------- start ----------
 async function start() {
   setLang(set.lang || guessLang());
@@ -1098,6 +1183,7 @@ async function start() {
   catch (e) { $('#view').innerHTML = `<p class="empty">${esc(t('downloadFailed'))}</p>`; return; }
   render();
   if (isNative) { const A = plugin('App'); if (A && A.getLaunchUrl) A.getLaunchUrl().then(r => r && r.url && openFromLink(r.url)).catch(() => {}); }
+  checkForUpdate();
   const sp = isNative && plugin('SplashScreen'); if (sp) try { sp.hide(); } catch {}
 }
 start();

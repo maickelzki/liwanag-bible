@@ -37,6 +37,7 @@ if (MODE === 'android' || MODE === 'ios') {
       widgetStatus: async () => ({ canPin: true, placed: false }),
       pinWidget: async () => { log.push('pinWidget'); return { asked: true }; },
     },
+    AppUpdate: { getAppUpdateInfo: async () => { log.push('updcheck'); return { updateAvailability: 2, immediateUpdateAllowed: true, currentVersionCode: 6, availableVersionCode: 7 }; }, performImmediateUpdate: async () => { log.push('performImmediateUpdate'); }, openAppStore: async () => { log.push('openAppStore'); } },
     App: { addListener: (ev, fn) => { listeners[ev] = fn; }, exitApp() {}, getLaunchUrl: async () => ({ url: 'com.liwanagbible.app://read?b=PSA&c=23&v=1' }), getInfo: async () => ({ version: '1.0.9' }) },
   };
   w.Capacitor = { isNativePlatform: () => true, getPlatform: () => MODE, Plugins: {}, registerPlugin: n => mocks[n] || null };
@@ -68,4 +69,7 @@ out('picked voice checked:', pick.getAttribute('aria-checked'), '| saved:', JSON
 out('engine log:', log.join(' | '));
 out('engine button:', !!$('#enginev')); click($('#enginev')); await sleep(50);
 out('widget button:', !!$('#addwidget')); log.length = 0; click($('#addwidget')); await sleep(100); out('widget log:', log.join(' | '), '| toast:', $('#toast')?.textContent || '');
+out('update bar shown:', !!$('#updbar'), '|', $('#updbar') && $('#updbar').textContent.replace(/\s+/g, ' ').trim());
+log.length = 0; click($('[data-upd="go"]')); await sleep(50); out('update tap:', log.join(' | '), '| bar gone:', !$('#updbar'));
+log.length = 0; listeners.resume && listeners.resume(); await sleep(50); out('checks again on resume within a day:', log.includes('updcheck'));
 process.exit(0);
