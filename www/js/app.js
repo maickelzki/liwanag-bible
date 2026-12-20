@@ -31,7 +31,7 @@ const P = {
   x: '<path d="M18 6 6 18M6 6l12 12"/>', trash: '<path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15"/>',
   speaker: '<path d="M11 5 6 9H3v6h3l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>',
   text: '<path d="M4 7V5h10v2M9 5v14M7 19h4M14 12v-1h7v1M17.5 11v8M16 19h3"/>',
-  download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>', upload: '<path d="M12 15V3M7 8l5-5 5 5M5 21h14"/>', check: '<path d="M20 6 9 17l-5-5"/>', erase: '<path d="M18 6 6 18M6 6l12 12"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>', upload: '<path d="M12 15V3M7 8l5-5 5 5M5 21h14"/>', plus: '<path d="M12 5v14M5 12h14"/>', check: '<path d="M20 6 9 17l-5-5"/>', erase: '<path d="M18 6 6 18M6 6l12 12"/>',
 };
 const icon = (n, label = '') => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true">${P[n]}</svg>${label ? `<span>${esc(label)}</span>` : ''}`;
 
@@ -103,6 +103,14 @@ function closeDialog(d) {
   // Ask the pop-up to cancel, so it tidies up the same way as Escape.
   const Ev = (d.ownerDocument.defaultView || window).Event;
   if (d.dispatchEvent(new Ev('cancel', { cancelable: true }))) { if (d.open) d.close(); d.remove(); }
+}
+function alertBox(msg) {
+  const d = document.createElement('dialog');
+  d.innerHTML = `<p style="font-size:18px;margin:0">${esc(msg)}</p><div class="btns"><button class="btn small primary" value="ok">${esc(t('ok'))}</button></div>`;
+  document.body.appendChild(d);
+  d.addEventListener('click', e => { if (e.target.closest('button')) { d.close(); d.remove(); } });
+  d.addEventListener('cancel', () => d.remove());
+  openDialog(d);
 }
 function confirmBox(msg, okLabel) {
   return new Promise(res => {
@@ -469,6 +477,9 @@ function openQuickText() {
 
 // ---------- narrator ----------
 function voiceLang() { return TTS.bcp47(st.tr.lang); }
+const voiceKey = tag => tag.split('-')[0].toLowerCase().replace(/^tl$/, 'fil');
+function chosenVoice(tag = voiceLang()) { return (set.voices || {})[voiceKey(tag)] || ''; }
+function chooseVoice(id, tag = voiceLang()) { const v = { ...(set.voices || {}) }; if (id) v[voiceKey(tag)] = id; else delete v[voiceKey(tag)]; set.voices = v; }
 const voiceOk = {}; // language tag -> tag the phone accepted, for this session
 function voiceLangName(tag) {
   const base = tag.split('-')[0];
@@ -484,6 +495,38 @@ async function ensureVoice() {
   if (r.ok) { voiceOk[want] = r.lang; return r.lang; }
   voiceHelp(r.reason, want);
   return null;
+}
+// The voices the phone has for one language, with a "listen" button for each.
+function voiceLabel(v, n) {
+  if (TTS.platform !== 'android') return v.name;
+  return t('voiceN', n);
+}
+function voiceDetails(v) {
+  const parts = [];
+  try { const region = new Intl.Locale(v.lang).region; if (region) parts.push(new Intl.DisplayNames([lang(), 'en'], { type: 'region' }).of(region)); } catch {}
+  if (typeof v.quality === 'number') parts.push(v.quality >= 500 ? t('qVeryHigh') : v.quality >= 400 ? t('qHigh') : v.quality >= 300 ? t('qNormal') : t('qLow'));
+  if (v.installed === false) parts.push(t('notDownloaded'));
+  else if (v.network) parts.push(t('needsNet'));
+  else if (TTS.platform === 'android') parts.push(t('offline'));
+  return parts.join(' · ');
+}
+async function drawVoiceList(tag) {
+  const all = await TTS.voices();
+  const box = $('#vlist'); if (!box) return;
+  const vs = TTS.voicesFor(all, tag).slice().sort((a, b) =>
+    ((b.installed !== false) - (a.installed !== false)) || (!!a.network - !!b.network) || ((b.quality || 0) - (a.quality || 0)) || String(a.lang).localeCompare(String(b.lang)) || String(a.id).localeCompare(String(b.id)));
+  const cur = chosenVoice(tag);
+  const row = (id, label, sub) => `<div class="vrow"><button class="vpick" role="radio" aria-checked="${cur === id}" data-voice="${esc(id)}">
+      <span class="dot" aria-hidden="true"></span><span class="vtxt"><span class="vname">${esc(label)}</span>${sub ? `<span class="vsub">${esc(sub)}</span>` : ''}</span></button>
+      <button class="btn small vplay" data-try="${esc(id)}" aria-label="${esc(t('tryVoice', label))}">${icon('play')}</button></div>`;
+  box.innerHTML = row('', t('defaultVoice'), '') + vs.map((v, i) => row(v.id, voiceLabel(v, i + 1), voiceDetails(v))).join('')
+    + (vs.length ? '' : `<p class="small">${esc(t('noVoicesYet', voiceLangName(tag)))}</p>`);
+}
+async function tryVoice(id) {
+  const tag = await ensureVoice(); if (!tag) return;
+  await TTS.stop();
+  const txt = chapterOf(set.pos.b, set.pos.c).v[0];
+  TTS.speak(txt, { lang: tag, rate: set.rate, voice: id }).catch(err => { if (err.message !== 'stopped') toast(t('voiceError'), 4000); });
 }
 function voiceHelp(reason, tag) {
   const name = voiceLangName(tag);
@@ -535,7 +578,7 @@ async function speakLoop() {
     let text = ch2.v[sp.i];
     if (sp.i === 0) text = `${bookOf(sp.b).name} ${sp.c}. ${ch2.s ? ch2.s + ' ' : ''}${text}`;
     try {
-      await TTS.speak(text, { lang: st.speakLang || voiceLang(), rate: set.rate, voice: set.voice });
+      await TTS.speak(text, { lang: st.speakLang || voiceLang(), rate: set.rate, voice: chosenVoice() });
     } catch (e) {
       if (e.message === 'stopped') return;
       stopSpeaking();
@@ -858,13 +901,21 @@ async function renderSettings() {
 
   <p class="section-h">${esc(t('narrator'))}</p>
   <div class="set">
-    <div class="row"><label for="s_voice">${esc(t('voice'))}</label><select id="s_voice"><option value="">${esc(t('defaultVoice'))}</option></select></div>
+    <div class="row col"><span class="lbl" id="vlist-h">${esc(t('voicesFor', voiceLangName(vlang)))}</span>
+      <div class="vlist" id="vlist" role="radiogroup" aria-labelledby="vlist-h"><p class="small">${esc(t('voiceChecking'))}</p></div></div>
     <div class="row"><label for="s_rate">${esc(t('speed'))}</label><span class="val" id="v_rate">${(+set.rate).toFixed(2)}×</span>
       <input type="range" id="s_rate" min="0.5" max="1.5" step="0.05" value="${set.rate}"></div>
     ${sw('autoNext', t('autoNext'))}
     <div class="row"><span class="small" id="vstat" role="status">${esc(t('voiceChecking'))}</span></div>
     <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" id="testv">${icon('speaker', t('testVoice'))}</button>
-      <button class="btn" id="getv">${icon('download', t('getVoices'))}</button></div>
+      <button class="btn" id="getv">${icon('download', t('getVoices'))}</button>
+      ${TTS.platform === 'android' ? `<button class="btn" id="enginev">${icon('speaker', t('voiceEngine'))}</button>` : ''}</div>
+  </div>
+
+  <p class="section-h">${esc(t('widgetTitle'))}</p>
+  <div class="set">
+    <div class="row"><p class="small" style="margin:0">${esc(t('widgetText'))}</p></div>
+    <div class="row" id="wrow">${TTS.platform === 'android' ? `<button class="btn primary" id="addwidget">${icon('plus', t('addWidget'))}</button>` : `<p class="small" style="margin:0">${esc(t('widgetAndroidOnly'))}</p>`}</div>
   </div>
 
   <p class="section-h">${esc(t('backup'))}</p>
@@ -895,11 +946,8 @@ async function renderSettings() {
     if (r.ok) voiceOk[voiceLang()] = r.lang;
   });
   // voices for the language of the Bible being read
-  TTS.voices().then(all => {
-    const sel = $('#s_voice'); if (!sel) return;
-    const vs = TTS.voicesFor(all, vlang);
-    sel.innerHTML = `<option value="">${esc(t('defaultVoice'))}</option>` + vs.map(v => `<option value="${esc(v.id)}" ${set.voice === v.id ? 'selected' : ''}>${esc(v.name)} (${esc(v.lang)})</option>`).join('');
-  });
+  drawVoiceList(vlang);
+  if (TTS.platform === 'android') TTS.widgetStatus().then(w => { const r = $('#wrow'); if (r && w && w.placed) r.insertAdjacentHTML('beforeend', `<p class="small" style="margin:0">${esc(t('widgetPlaced'))}</p>`); });
 }
 document.addEventListener('input', e => {
   if (st.view !== 'settings') return;
@@ -912,7 +960,6 @@ document.addEventListener('change', e => {
   if (st.view !== 'settings') return;
   const el = e.target;
   if (el.id === 's_lang') { set.lang = el.value; setLang(el.value); render(); }
-  else if (el.id === 's_voice') set.voice = el.value;
   else if (el.dataset.bool) set[el.dataset.bool] = el.checked;
 });
 document.addEventListener('click', async e => {
@@ -921,12 +968,23 @@ document.addEventListener('click', async e => {
   if (th) { set.theme = th.dataset.themeBtn; applyTheme(); document.querySelectorAll('[data-theme-btn]').forEach(b => b.setAttribute('aria-pressed', b === th)); return; }
   const f = e.target.closest('[data-font]');
   if (f) { set.font = f.dataset.font; applyReading(); document.querySelectorAll('[data-font]').forEach(b => b.setAttribute('aria-pressed', b === f)); return; }
+  const vp = e.target.closest('[data-voice]');
+  if (vp) { chooseVoice(vp.dataset.voice); document.querySelectorAll('[data-voice]').forEach(b => b.setAttribute('aria-checked', b === vp)); tryVoice(vp.dataset.voice); return; }
+  const vt = e.target.closest('[data-try]');
+  if (vt) { tryVoice(vt.dataset.try); return; }
   const id = e.target.closest('button')?.id;
+  if (id === 'enginev') { if (!(await TTS.openEngineSettings())) toast(t('voiceOpenSettings'), 6000); return; }
+  if (id === 'addwidget') {
+    const w = await TTS.widgetStatus();
+    if (w && w.canPin && await TTS.pinWidget()) toast(t('widgetAsked'), 6000);
+    else alertBox(t('widgetSteps'));
+    return;
+  }
   if (id === 'testv') {
     const tag = await ensureVoice(); if (!tag) return;
     await TTS.stop();
     const txt = chapterOf(set.pos.b, set.pos.c).v[0];
-    TTS.speak(txt, { lang: tag, rate: set.rate, voice: set.voice }).catch(err => { if (err.message !== 'stopped') { delete voiceOk[voiceLang()]; toast(t('voiceError'), 4000); } });
+    TTS.speak(txt, { lang: tag, rate: set.rate, voice: chosenVoice() }).catch(err => { if (err.message !== 'stopped') { delete voiceOk[voiceLang()]; toast(t('voiceError'), 4000); } });
   } else if (id === 'getv') {
     const want = voiceLang();
     const r = await TTS.check(want);
@@ -1001,8 +1059,22 @@ function handleBack() {
   if (st.view !== 'read') { go('read'); return true; }
   return false;
 }
+// A tap on the home screen verse widget opens the app at that verse.
+// Only links like com.liwanagbible.app://read?b=JHN&c=3&v=16 with a real book and chapter are followed.
+function openFromLink(url) {
+  try {
+    const u = new URL(url);
+    if (u.protocol !== 'com.liwanagbible.app:' || u.host !== 'read') return;
+    const b = u.searchParams.get('b'), c = +u.searchParams.get('c'), v = +u.searchParams.get('v');
+    if (!/^[1-3]?[A-Z]{2,3}$/.test(b || '') || !Number.isInteger(c) || !Number.isInteger(v) || c < 1 || v < 1) return;
+    const bk = bookOf(b); if (!bk || c > bk.ch.length) return;
+    const ch = chapterOf(b, c); const i = ch.n ? ch.n.indexOf(v) : v - 1;
+    openChapter(b, c, i >= 0 && i < ch.v.length ? i : null);
+  } catch {}
+}
 if (isNative) {
   const App = plugin('App');
+  App && App.addListener && App.addListener('appUrlOpen', e => { if (st.tr) openFromLink(e && e.url); });
   App && App.addListener && App.addListener('backButton', () => { if (!handleBack()) App.exitApp(); });
   // Coming back from the phone's voice screen: look again for new voices.
   App && App.addListener && App.addListener('resume', () => {
@@ -1025,6 +1097,7 @@ async function start() {
   try { await useTranslation(set.tr || 'KJV'); }
   catch (e) { $('#view').innerHTML = `<p class="empty">${esc(t('downloadFailed'))}</p>`; return; }
   render();
+  if (isNative) { const A = plugin('App'); if (A && A.getLaunchUrl) A.getLaunchUrl().then(r => r && r.url && openFromLink(r.url)).catch(() => {}); }
   const sp = isNative && plugin('SplashScreen'); if (sp) try { sp.hide(); } catch {}
 }
 start();

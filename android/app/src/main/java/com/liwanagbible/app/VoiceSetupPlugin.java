@@ -1,7 +1,13 @@
 package com.liwanagbible.app;
 
+import android.appwidget.AppWidgetManager;
 import android.content.ActivityNotFoundException;
+import android.content.ComponentName;
 import android.content.Intent;
+import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
+import android.speech.tts.Voice;
 import android.net.Uri;
 import android.provider.Settings;
 import android.speech.tts.TextToSpeech;
@@ -12,6 +18,7 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Helps the user get a text-to-speech voice when the phone has none for the Bible's language.
@@ -92,6 +99,86 @@ public class VoiceSetupPlugin extends Plugin {
             tryStart(new Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=" + ENGINE_PACKAGE))) ||
             tryStart(new Intent(Intent.ACTION_VIEW, Uri.parse("https://play.google.com/store/apps/details?id=" + ENGINE_PACKAGE)));
         ret.put("opened", ok);
+        call.resolve(ret);
+    }
+
+    /**
+     * Lists every voice of the phone's speech engine with details the app shows the person:
+     * quality, whether it needs internet, and whether it is downloaded yet.
+     */
+    @PluginMethod
+    public void voices(PluginCall call) {
+        final TextToSpeech[] holder = new TextToSpeech[1];
+        final boolean[] done = { false };
+        TextToSpeech.OnInitListener onInit = status -> new Handler(Looper.getMainLooper()).post(() -> {
+            if (done[0]) return;
+            done[0] = true;
+            JSObject ret = new JSObject();
+            JSArray arr = new JSArray();
+            TextToSpeech tts = holder[0];
+            try {
+                if (status == TextToSpeech.SUCCESS && tts != null) {
+                    Set<Voice> set = tts.getVoices();
+                    if (set != null) {
+                        for (Voice v : set) {
+                            JSObject o = new JSObject();
+                            o.put("name", v.getName());
+                            o.put("lang", v.getLocale().toLanguageTag());
+                            o.put("quality", v.getQuality());
+                            o.put("network", v.isNetworkConnectionRequired());
+                            Set<String> f = v.getFeatures();
+                            o.put("installed", f == null || !f.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED));
+                            arr.put(o);
+                        }
+                    }
+                    ret.put("engine", tts.getDefaultEngine());
+                }
+            } catch (Exception ignored) {
+            } finally {
+                if (tts != null) tts.shutdown();
+            }
+            ret.put("voices", arr);
+            call.resolve(ret);
+        });
+        try {
+            holder[0] = new TextToSpeech(getContext(), onInit);
+        } catch (Exception e) {
+            call.reject("no speech engine");
+        }
+    }
+
+    /** Opens the phone's text-to-speech settings, where the person picks the speech engine. */
+    @PluginMethod
+    public void openEngineSettings(PluginCall call) {
+        JSObject ret = new JSObject();
+        ret.put("opened",
+            tryStart(new Intent("com.android.settings.TTS_SETTINGS")) ||
+            tryStart(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
+        call.resolve(ret);
+    }
+
+    /** Is the verse widget on the home screen, and can the app offer to add it? */
+    @PluginMethod
+    public void widgetStatus(PluginCall call) {
+        JSObject ret = new JSObject();
+        AppWidgetManager mgr = AppWidgetManager.getInstance(getContext());
+        ret.put("canPin", Build.VERSION.SDK_INT >= 26 && mgr.isRequestPinAppWidgetSupported());
+        ret.put("placed", VerseWidget.hasAny(getContext()));
+        call.resolve(ret);
+    }
+
+    /** Asks the home screen to add the verse widget. The phone shows its own confirm box. */
+    @PluginMethod
+    public void pinWidget(PluginCall call) {
+        JSObject ret = new JSObject();
+        boolean asked = false;
+        try {
+            AppWidgetManager mgr = AppWidgetManager.getInstance(getContext());
+            if (Build.VERSION.SDK_INT >= 26 && mgr.isRequestPinAppWidgetSupported()) {
+                asked = mgr.requestPinAppWidget(new ComponentName(getContext(), VerseWidget.class), null, null);
+            }
+        } catch (Exception ignored) {}
+        ret.put("asked", asked);
         call.resolve(ret);
     }
 

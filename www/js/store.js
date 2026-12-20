@@ -12,7 +12,7 @@ const DEFAULTS = {
   redLetters: true,
   verseNumbers: true,
   rate: 1,               // narrator speed
-  voice: '',             // voice name or index, '' = default
+  voices: {},            // chosen voice per language, e.g. { en: 'en-us-x-iol-local' }; none = phone's default
   autoNext: true,
   keepAwake: false,
   tr: 'KJV',             // current translation id
@@ -41,7 +41,9 @@ function cleanSettings(x) {
   o.spacing = num(x.spacing, 1.3, 2.4, DEFAULTS.spacing);
   o.rate = num(x.rate, 0.5, 1.5, DEFAULTS.rate);
   for (const k of ['redLetters', 'verseNumbers', 'autoNext', 'keepAwake']) o[k] = bool(x[k], DEFAULTS[k]);
-  if (typeof x.voice === 'string' && x.voice.length <= 200) o.voice = x.voice;
+  o.voices = {};
+  if (x.voices && typeof x.voices === 'object' && !Array.isArray(x.voices))
+    for (const [k, v] of Object.entries(x.voices)) if (/^[a-z]{2,3}$/.test(k) && typeof v === 'string' && v.length <= 200) o.voices[k] = v;
   if (typeof x.tr === 'string' && /^[\w.-]{1,40}$/.test(x.tr)) o.tr = x.tr;
   if (x.pos && typeof x.pos.b === 'string' && /^[A-Z0-9]{2,4}$/.test(x.pos.b) && Number.isInteger(x.pos.c) && x.pos.c > 0 && x.pos.c < 200) o.pos = { b: x.pos.b, c: x.pos.c };
   return o;

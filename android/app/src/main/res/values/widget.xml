@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="widget_name">Bible verse</string>
+    <string name="widget_description">A random encouraging verse from the KJV. Tap the arrow for a new one, or the verse to read it.</string>
+    <string name="widget_next">Show another verse</string>
+    <color name="widget_bg">#FBF8F1</color>
+    <color name="widget_ink">#1B1A17</color>
+    <color name="widget_ref">#7A1F2B</color>
+    <color name="widget_line">#E2D9C6</color>
+</resources>

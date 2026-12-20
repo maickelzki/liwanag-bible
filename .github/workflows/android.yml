@@ -18,6 +18,7 @@ jobs:
       # The GitHub runner already has the Android SDK; Gradle fetches any missing parts.
       - run: npm ci
       - run: node tools/verify-kjv.mjs www/data/kjv.json
+      - run: node tools/make-widget-verses.mjs
       - run: npx cap sync android
       - name: Test APK
         working-directory: android

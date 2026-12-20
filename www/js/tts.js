@@ -28,16 +28,27 @@ export function bcp47(iso3) { return MAP[iso3] || (iso3 && iso3.length === 2 ? i
 
 let voicesCache = null;
 export function resetVoices() { voicesCache = null; }
+// Every voice the phone (or browser) has: { id, name, lang, idx, quality?, network?, installed? }.
+// id is the voice's own name, which stays the same; idx is its place in the speech plugin's list.
 export async function voices() {
   if (voicesCache) return voicesCache;
   if (native) {
-    try { const r = await native.getSupportedVoices(); voicesCache = (r.voices || []).map((v, i) => ({ id: String(i), name: v.name, lang: v.lang })); }
-    catch { voicesCache = []; }
+    try {
+      const r = await native.getSupportedVoices();
+      voicesCache = (r.voices || []).map((v, i) => ({ id: v.voiceURI || String(i), name: v.name, lang: v.lang, idx: i, network: v.localService === false }));
+    } catch { voicesCache = []; }
+    if (setup && voicesCache.length) {
+      try {
+        const d = await setup.voices();
+        const by = new Map((d.voices || []).map(v => [v.name, v]));
+        for (const v of voicesCache) { const x = by.get(v.id); if (x) { v.quality = x.quality; v.network = !!x.network; v.installed = x.installed !== false; } }
+      } catch {}
+    }
   } else if (web) {
     let list = web.getVoices();
     if (!list.length) await new Promise(r => { const t = setTimeout(r, 1200); web.onvoiceschanged = () => { clearTimeout(t); r(); }; });
     list = web.getVoices();
-    voicesCache = list.map(v => ({ id: v.voiceURI, name: v.name, lang: v.lang }));
+    voicesCache = list.map((v, i) => ({ id: v.voiceURI, name: v.name, lang: v.lang, idx: i, network: v.localService === false }));
   } else voicesCache = [];
   return voicesCache;
 }
@@ -80,7 +91,7 @@ export async function speak(text, { lang = 'en-US', rate = 1, voice = '' } = {})
     if (my !== token) throw new Error('stopped');
     if (native) {
       const opts = { text: part, lang, rate, pitch: 1, volume: 1, category: 'playback', queueStrategy: 0 };
-      if (voice !== '') opts.voice = Number(voice);
+      if (voice) { const v = (await voices()).find(x => x.id === voice); if (v) opts.voice = v.idx; }
       await native.speak(opts);
     } else if (web) {
       await new Promise((res, rej) => {
@@ -137,3 +148,8 @@ export async function getVoice(reason) {
     return (r && r.opened) || 'none';
   } catch { return 'none'; }
 }
+
+// Android only: the phone's speech-engine settings, and the verse widget.
+export async function openEngineSettings() { if (!setup) return false; try { return !!(await setup.openEngineSettings()).opened; } catch { return false; } }
+export async function widgetStatus() { if (!setup) return null; try { return await setup.widgetStatus(); } catch { return null; } }
+export async function pinWidget() { if (!setup) return false; try { return !!(await setup.pinWidget()).asked; } catch { return false; } }
