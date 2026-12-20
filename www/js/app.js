@@ -811,6 +811,13 @@ async function getLightVoice(id) {
   delete voiceOk[voiceLang()];
   drawLightList(); drawVoiceList(voiceLang());
 }
+// The voice list shows in Settings and on the Bibles screen.
+document.addEventListener('click', e => {
+  if (st.view !== 'settings' && st.view !== 'bibles') return;
+  const lg = e.target.closest('[data-lvget]'); if (lg) { getLightVoice(lg.dataset.lvget); return; }
+  const lc = e.target.closest('[data-lvcancel]'); if (lc) { TTS.lightCancel(lc.dataset.lvcancel); return; }
+  const ld = e.target.closest('[data-lvdel]'); if (ld) deleteLightVoice(ld.dataset.lvdel);
+});
 async function deleteLightVoice(id) {
   const v = (await TTS.lightVoices()).find(x => x.id === id); if (!v) return;
   if (!(await confirmBox(t('lvDelAsk', v.name), t('lvDel')))) return;
@@ -1113,11 +1120,13 @@ function renderBibles() {
     <div class="item bible"><div class="info"><div class="nm">${esc(x.name)}</div><div class="sub">${esc(x.short || x.id)} · ${x.builtIn ? esc(t('builtIn')) : esc(x.ln || '')}${x.lic ? ' · ' + esc(x.lic) : ''}</div></div>
       <div class="acts2">${x.id === st.tr.id ? `<span class="tag">${esc(t('inUse'))}</span>` : `<button class="btn small primary" data-use="${esc(x.id)}">${esc(t('use'))}</button>`}
       ${x.builtIn ? '' : `<button class="btn small danger" data-del="${esc(x.id)}">${icon('trash', t('delete'))}</button>`}</div></div>`).join('')}</div>`;
+  if (TTS.lightAvailable) h += `<p class="section-h">${esc(t('lvTitle'))}</p><p class="small" style="margin:0 4px 8px">${esc(t('lvText'))}</p><div class="vlist" id="lvlist"></div>`;
   h += `<p class="section-h">${esc(t('getMore'))}</p>`;
   if (!isNative && /claude|claudeusercontent|anthropic/i.test(location.hostname)) h += `<p class="note">${esc(t('downloadsNeedApp'))}</p>`;
   h += `<div class="field"><input type="search" id="bq" value="${esc(st.bibleQ)}" placeholder="${esc(t('findBible'))}" aria-label="${esc(t('findBible'))}"></div>
     <div id="langsel"></div><div class="list" id="catalog" style="margin-top:12px"><p class="empty">${esc(t('loading'))}</p></div>`;
   $('#view').innerHTML = h;
+  drawLightList();
   $('#bq').addEventListener('input', () => { st.bibleQ = $('#bq').value; st.bibleShown = 30; drawCatalog(); });
   loadCatalog().then(() => { drawLangSel(); drawCatalog(); }).catch(() => { $('#catalog').innerHTML = `<p class="empty">${esc(t('downloadFailed'))}</p>`; });
 }
@@ -1331,9 +1340,6 @@ document.addEventListener('click', async e => {
   if (vp) { chooseVoice(vp.dataset.voice); document.querySelectorAll('[data-voice]').forEach(b => b.setAttribute('aria-checked', b === vp)); tryVoice(vp.dataset.voice); return; }
   const vt = e.target.closest('[data-try]');
   if (vt) { tryVoice(vt.dataset.try); return; }
-  const lg = e.target.closest('[data-lvget]'); if (lg) { getLightVoice(lg.dataset.lvget); return; }
-  const lc = e.target.closest('[data-lvcancel]'); if (lc) { TTS.lightCancel(lc.dataset.lvcancel); return; }
-  const ld = e.target.closest('[data-lvdel]'); if (ld) { deleteLightVoice(ld.dataset.lvdel); return; }
   const id = e.target.closest('button')?.id;
   if (id === 'planbtn') { openPlan(); return; }
   if (id === 'checkupd') { toast(t('updChecking'), 2000); checkForUpdate(true); return; }

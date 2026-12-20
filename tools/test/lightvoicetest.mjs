@@ -113,6 +113,11 @@ out('delete asks:', $('dialog[open]')?.textContent.replace(/\s+/g, ' ').trim());
 click($('dialog[open] [value="yes"]')); await sleep(200);
 out('delete log:', log.join(' | '), '| saved voice:', JSON.stringify(saved()));
 out('Kristin gone from narrator list:', !$$('[data-voice]').some(b => b.dataset.voice === 'light:kristin'));
-// a chosen voice that was deleted falls back to the phone's voice
-const st = JSON.parse(w.localStorage.getItem('liwanag.v1'));
+// the same list on the Bibles screen, next to the translation downloads
+click($$('#nav button').find(b => /Bibles/.test(b.textContent))); await sleep(400);
+const heads = $$('.section-h').map(x => x.textContent);
+out('Bibles screen sections:', heads.join(' | '));
+out('Bibles screen voices:', $$('#lvlist .vrow').map(r => r.textContent.replace(/\s+/g, ' ').trim()).join(' | '));
+log.length = 0; click($('[data-lvget="norman"]')); await sleep(250);
+out('download from Bibles screen:', log.join(' | '), '| toast:', $('.toast')?.textContent, '| row:', $$('#lvlist .vrow')[2]?.textContent.replace(/\s+/g, ' ').trim());
 process.exit(0);
