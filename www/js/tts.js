@@ -78,6 +78,14 @@ export function chunks(text, max = 180) {
   return out;
 }
 
+// Word-by-word: onWord(start, end) is called with the position of the word being spoken in the
+// whole text passed to speak(). Android and browsers report words; iPhone's engine here does not.
+let wordCb = null, partBase = 0;
+export function onWord(cb) { wordCb = cb; }
+if (native && native.addListener) {
+  try { native.addListener('onRangeStart', info => { if (wordCb && info) wordCb(partBase + (info.start | 0), partBase + (info.end | 0)); }); } catch {}
+}
+
 let token = 0;
 export async function stop() {
   token++;
@@ -87,8 +95,11 @@ export async function stop() {
 // Speak one piece of text; resolves when finished (or rejects with 'stopped').
 export async function speak(text, { lang = 'en-US', rate = 1, voice = '' } = {}) {
   const my = ++token;
+  let cursor = 0;
   for (const part of chunks(text)) {
     if (my !== token) throw new Error('stopped');
+    const at = text.indexOf(part, cursor); partBase = at < 0 ? cursor : at; cursor = partBase + part.length;
+    const base = partBase;
     if (native) {
       const opts = { text: part, lang, rate, pitch: 1, volume: 1, category: 'playback', queueStrategy: 0 };
       if (voice) { const v = (await voices()).find(x => x.id === voice); if (v) opts.voice = v.idx; }
@@ -98,6 +109,11 @@ export async function speak(text, { lang = 'en-US', rate = 1, voice = '' } = {})
         const u = new SpeechSynthesisUtterance(part);
         u.lang = lang; u.rate = rate;
         if (voice) { const v = web.getVoices().find(x => x.voiceURI === voice); if (v) u.voice = v; }
+        u.onboundary = e => {
+          if (!wordCb || (e.name && e.name !== 'word')) return;
+          const st = e.charIndex | 0; const len = e.charLength || ((part.slice(st).match(/^\S+/) || [''])[0].length);
+          wordCb(base + st, base + st + len);
+        };
         u.onend = res; u.onerror = e => (e.error === 'interrupted' || e.error === 'canceled' ? rej(new Error('stopped')) : res());
         web.speak(u);
       });
@@ -154,3 +170,4 @@ export async function openEngineSettings() { if (!setup) return false; try { ret
 export async function widgetStatus() { if (!setup) return null; try { return await setup.widgetStatus(); } catch { return null; } }
 export async function pinWidget() { if (!setup) return false; try { return !!(await setup.pinWidget()).asked; } catch { return false; } }
 export async function openTestBuilds() { if (!setup) return false; try { return !!(await setup.openTestBuilds()).opened; } catch { return false; } }
+export async function setWidgetEvery(minutes) { if (!setup) return false; try { await setup.setWidgetEvery({ minutes }); return true; } catch { return false; } }

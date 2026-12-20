@@ -14,6 +14,9 @@ const DEFAULTS = {
   rate: 1,               // narrator speed
   voices: {},            // chosen voice per language, e.g. { en: 'en-us-x-iol-local' }; none = phone's default
   autoNext: true,
+  followWords: true,     // light up each word while listening
+  compare: '',           // second Bible shown under each verse ('' = none)
+  picStyle: 'paper',     // look of verse pictures
   commentary: 'jamieson-fausset-brown', // which commentary to show first
   updateChecked: 0,      // last time the app looked for a new version in the store
   keepAwake: false,
@@ -42,9 +45,11 @@ function cleanSettings(x) {
   o.size = num(x.size, 16, 48, DEFAULTS.size);
   o.spacing = num(x.spacing, 1.3, 2.4, DEFAULTS.spacing);
   o.rate = num(x.rate, 0.5, 1.5, DEFAULTS.rate);
-  for (const k of ['redLetters', 'verseNumbers', 'autoNext', 'keepAwake']) o[k] = bool(x[k], DEFAULTS[k]);
+  for (const k of ['redLetters', 'verseNumbers', 'autoNext', 'keepAwake', 'followWords']) o[k] = bool(x[k], DEFAULTS[k]);
   if (['jamieson-fausset-brown', 'matthew-henry'].includes(x.commentary)) o.commentary = x.commentary;
   o.updateChecked = num(x.updateChecked, 0, 1e13, 0);
+  if (typeof x.compare === 'string' && (x.compare === '' || /^[\w.-]{1,40}$/.test(x.compare))) o.compare = x.compare;
+  if (['paper', 'maroon', 'night'].includes(x.picStyle)) o.picStyle = x.picStyle;
   o.voices = {};
   if (x.voices && typeof x.voices === 'object' && !Array.isArray(x.voices))
     for (const [k, v] of Object.entries(x.voices)) if (/^[a-z]{2,3}$/.test(k) && typeof v === 'string' && v.length <= 200) o.voices[k] = v;
@@ -58,6 +63,8 @@ const list = v => Array.isArray(v) ? v.filter(x => x && typeof x === 'object') :
 data.bookmarks = list(data.bookmarks);   // {id, tr, b, c, v, at}
 data.highlights = list(data.highlights); // {id, tr, b, c, sv, so, ev, eo, color, at}
 data.installed = list(data.installed);   // [{id, name, short, lang, license, size}]
+data.notes = list(data.notes);           // {id, b, c, v, text, at} — the person's own notes on verses
+data.plan = data.plan && typeof data.plan === 'object' ? data.plan : null; // { id, start: 'YYYY-MM-DD', done: [day numbers] }
 
 let timer = null;
 function save() {
@@ -117,8 +124,26 @@ export function addInstalled(meta) { data.installed = data.installed.filter(x =>
 export function removeInstalled(id) { data.installed = data.installed.filter(x => x.id !== id); save(); }
 
 // ---------- backup ----------
+// ---------- notes ----------
+export const NOTE_MAX = 5000;
+export function notes() { return data.notes; }
+export function notesFor(b, c) { return data.notes.filter(x => x.b === b && x.c === c); }
+export function getNote(b, c, v) { return data.notes.find(x => x.b === b && x.c === c && x.v === v) || null; }
+export function setNote(b, c, v, text) {
+  text = String(text || '').trim().slice(0, NOTE_MAX);
+  const cur = getNote(b, c, v);
+  if (!text) { if (cur) data.notes = data.notes.filter(x => x !== cur); }
+  else if (cur) { cur.text = text; cur.at = Date.now(); }
+  else data.notes.push({ id: uid(), b, c, v, text, at: Date.now() });
+  saveNow();
+}
+
+// ---------- reading plan ----------
+export function plan() { return data.plan; }
+export function setPlan(p) { data.plan = p; saveNow(); }
+
 export function exportBackup() {
-  return JSON.stringify({ app: 'liwanag-bible', v: 1, bookmarks: data.bookmarks, highlights: data.highlights });
+  return JSON.stringify({ app: 'liwanag-bible', v: 2, bookmarks: data.bookmarks, highlights: data.highlights, notes: data.notes });
 }
 export function importBackup(text) {
   const d = JSON.parse(text);
@@ -134,11 +159,15 @@ export function importBackup(text) {
   const hls = d.highlights.filter(x => x && ok(ID, x.id) && ok(TR, x.tr) && ok(BOOK, x.b) && int(x.c) && int(x.sv) && int(x.so) && int(x.ev) && int(x.eo)
       && (x.sv < x.ev || (x.sv === x.ev && x.so < x.eo)) && COLORS.includes(x.color))
     .map(x => ({ id: x.id, tr: x.tr, b: x.b, c: x.c, sv: x.sv, so: x.so, ev: x.ev, eo: x.eo, color: x.color, at: when(x.at) }));
-  if (!bms.length && !hls.length && (d.bookmarks.length || d.highlights.length)) throw new Error('bad');
+  const nts = (Array.isArray(d.notes) ? d.notes : []).filter(x => x && ok(BOOK, x.b) && int(x.c) && (int(x.v) || ok(VS, x.v)) && typeof x.text === 'string' && x.text.trim() && x.text.length <= NOTE_MAX)
+    .map(x => ({ id: ok(ID, x.id) ? x.id : uid(), b: x.b, c: x.c, v: x.v, text: x.text.trim(), at: when(x.at) }));
+  if (!bms.length && !hls.length && !nts.length && (d.bookmarks.length || d.highlights.length || (Array.isArray(d.notes) && d.notes.length))) throw new Error('bad');
   const seen = new Set(data.bookmarks.map(x => `${x.tr}|${x.b}|${x.c}|${x.v}`));
   for (const x of bms) if (!seen.has(`${x.tr}|${x.b}|${x.c}|${x.v}`)) data.bookmarks.push(x);
   const ids = new Set(data.highlights.map(x => x.id));
   for (const x of hls) if (!ids.has(x.id)) data.highlights.push(x);
+  // a restored note fills an empty verse; a note already on the phone is kept
+  for (const x of nts) if (!getNote(x.b, x.c, x.v)) data.notes.push(x);
   saveNow();
 }
 

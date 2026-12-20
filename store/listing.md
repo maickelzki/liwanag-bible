@@ -1,10 +1,10 @@
 # Store listing (Google Play and App Store)
 
-**App name:** Liwanag Bible (working name, change before submitting if you prefer)
+**App name:** Light Bible
 **Short description (80 characters max):** Easy-to-read Bible with large letters, voice narrator, highlights and bookmarks.
 
 **Full description:**
-Liwanag Bible is a free Bible made to be easy on the eyes.
+Light Bible is a free Bible made to be easy on the eyes.
 
 - King James Version built in, works without internet
 - Large, clear letters: make them as big as you need, from 16 to 48

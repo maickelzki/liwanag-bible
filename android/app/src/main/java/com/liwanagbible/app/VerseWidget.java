@@ -1,5 +1,6 @@
 package com.liwanagbible.app;
 
+import android.app.AlarmManager;
 import android.app.PendingIntent;
 import android.appwidget.AppWidgetManager;
 import android.appwidget.AppWidgetProvider;
@@ -8,6 +9,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
+import android.os.SystemClock;
 import android.widget.RemoteViews;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -19,17 +21,32 @@ import org.json.JSONObject;
 /** Home screen widget: a random encouraging KJV verse. Arrow = another verse, verse = open it in the app. */
 public class VerseWidget extends AppWidgetProvider {
     static final String ACTION_NEXT = "com.liwanagbible.app.NEXT_VERSE";
+    static final String ACTION_TICK = "com.liwanagbible.app.VERSE_TICK";
+    static final int[] EVERY_CHOICES = { 1, 5, 10, 30, 60 }; // minutes
+    static final int DEFAULT_EVERY = 60;
     private static JSONArray verses;
     private static final Random random = new Random();
 
     @Override
     public void onUpdate(Context ctx, AppWidgetManager mgr, int[] ids) {
         for (int id : ids) show(ctx, mgr, id);
+        schedule(ctx); // also runs after the phone restarts or the app is updated
     }
+
+    @Override
+    public void onEnabled(Context ctx) { schedule(ctx); }
+
+    @Override
+    public void onDisabled(Context ctx) { cancel(ctx); }
 
     @Override
     public void onReceive(Context ctx, Intent intent) {
         super.onReceive(ctx, intent);
+        if (ACTION_TICK.equals(intent.getAction())) {
+            if (!hasAny(ctx)) { cancel(ctx); return; }
+            showAll(ctx);
+            return;
+        }
         if (ACTION_NEXT.equals(intent.getAction())) {
             int id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID);
             if (id != AppWidgetManager.INVALID_APPWIDGET_ID) show(ctx, AppWidgetManager.getInstance(ctx), id);
@@ -41,6 +58,50 @@ public class VerseWidget extends AppWidgetProvider {
         SharedPreferences.Editor e = ctx.getSharedPreferences("verse_widget", Context.MODE_PRIVATE).edit();
         for (int id : ids) e.remove("last_" + id);
         e.apply();
+    }
+
+    static int every(Context ctx) {
+        int m = ctx.getSharedPreferences("verse_widget", Context.MODE_PRIVATE).getInt("every_min", DEFAULT_EVERY);
+        for (int c : EVERY_CHOICES) if (c == m) return m;
+        return DEFAULT_EVERY;
+    }
+
+    /** Saves how often the widget shows a new verse (minutes), then starts over with that time. */
+    static boolean setEvery(Context ctx, int minutes) {
+        boolean ok = false;
+        for (int c : EVERY_CHOICES) if (c == minutes) ok = true;
+        if (!ok) return false;
+        ctx.getSharedPreferences("verse_widget", Context.MODE_PRIVATE).edit().putInt("every_min", minutes).apply();
+        schedule(ctx);
+        return true;
+    }
+
+    private static PendingIntent tick(Context ctx) {
+        Intent i = new Intent(ctx, VerseWidget.class).setAction(ACTION_TICK);
+        return PendingIntent.getBroadcast(ctx, 0x7e15, i, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+    }
+
+    /**
+     * Repeats the change on the chosen time. The alarm doesn't wake a sleeping phone (to save battery):
+     * the widget gets its new verse when the phone is next in use, and Android may group nearby alarms.
+     */
+    static void schedule(Context ctx) {
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        am.cancel(tick(ctx));
+        if (!hasAny(ctx)) return;
+        long ms = every(ctx) * 60_000L;
+        am.setRepeating(AlarmManager.ELAPSED_REALTIME, SystemClock.elapsedRealtime() + ms, ms, tick(ctx));
+    }
+
+    static void cancel(Context ctx) {
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am != null) am.cancel(tick(ctx));
+    }
+
+    static void showAll(Context ctx) {
+        AppWidgetManager mgr = AppWidgetManager.getInstance(ctx);
+        for (int id : mgr.getAppWidgetIds(new ComponentName(ctx, VerseWidget.class))) show(ctx, mgr, id);
     }
 
     static boolean hasAny(Context ctx) {

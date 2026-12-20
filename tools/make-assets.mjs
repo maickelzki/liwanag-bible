@@ -8,7 +8,7 @@ const fg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><g tra
 const bg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" fill="#7a1f2b"/></svg>`;
 const splash = (paper, ink) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2732 2732"><rect width="2732" height="2732" fill="${paper}"/>
   <g transform="translate(1110 980) scale(1)"><rect width="512" height="512" rx="112" fill="#7a1f2b"/>${inner}</g>
-  <text x="1366" y="1700" text-anchor="middle" font-family="Georgia, serif" font-size="120" fill="${ink}">Liwanag Bible</text></svg>`;
+  <text x="1366" y="1700" text-anchor="middle" font-family="Georgia, serif" font-size="120" fill="${ink}">Light Bible</text></svg>`;
 const out = (s, f, size) => sharp(Buffer.from(s), { density: 300 }).resize(size, size).png().toFile('assets/' + f);
 await out(square, 'icon-only.png', 1024);
 await out(fg, 'icon-foreground.png', 1024);

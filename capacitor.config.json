@@ -1,6 +1,6 @@
 {
   "appId": "com.liwanagbible.app",
-  "appName": "Liwanag Bible",
+  "appName": "Light Bible",
   "webDir": "www",
   "android": { "backgroundColor": "#fbf8f1" },
   "ios": { "backgroundColor": "#fbf8f1", "contentInset": "never" },

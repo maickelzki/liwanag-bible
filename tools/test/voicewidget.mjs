@@ -34,7 +34,8 @@ if (MODE === 'android' || MODE === 'ios') {
         { name: 'en-us-x-iob-local', quality: 300, network: false, installed: false },
         { name: 'en-us-x-tpf-local', quality: 400, network: false, installed: true } ] }),
       openEngineSettings: async () => { log.push('openEngineSettings'); return { opened: true }; },
-      widgetStatus: async () => ({ canPin: true, placed: false }),
+      widgetStatus: async () => ({ canPin: true, placed: true, every: 60 }),
+      setWidgetEvery: async ({ minutes }) => { log.push('every ' + minutes); return { every: minutes }; },
       pinWidget: async () => { log.push('pinWidget'); return { asked: true }; },
     },
     AppUpdate: { getAppUpdateInfo: async () => { log.push('updcheck'); return { updateAvailability: 2, immediateUpdateAllowed: true, currentVersionCode: 6, availableVersionCode: 7 }; }, performImmediateUpdate: async () => { log.push('performImmediateUpdate'); }, openAppStore: async () => { log.push('openAppStore'); } },
@@ -69,6 +70,8 @@ out('picked voice checked:', pick.getAttribute('aria-checked'), '| saved:', JSON
 out('engine log:', log.join(' | '));
 out('engine button:', !!$('#enginev')); click($('#enginev')); await sleep(50);
 out('widget button:', !!$('#addwidget')); log.length = 0; click($('#addwidget')); await sleep(100); out('widget log:', log.join(' | '), '| toast:', $('#toast')?.textContent || '');
+const ws = $('#s_wevery'); out('widget timer choices:', ws && [...ws.options].map(o => o.textContent).join(', '), '| shows saved:', ws && ws.value);
+log.length = 0; ws.value = '5'; ws.dispatchEvent(new w.Event('change', { bubbles: true })); await sleep(50); out('widget timer set:', log.join(' | '));
 out('update bar shown:', !!$('#updbar'), '|', $('#updbar') && $('#updbar').textContent.replace(/\s+/g, ' ').trim());
 log.length = 0; click($('[data-upd="go"]')); await sleep(50); out('update tap:', log.join(' | '), '| bar gone:', !$('#updbar'));
 log.length = 0; listeners.resume && listeners.resume(); await sleep(50); out('checks again on resume within a day:', log.includes('updcheck'));

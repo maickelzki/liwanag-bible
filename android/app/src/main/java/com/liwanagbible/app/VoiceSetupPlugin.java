@@ -165,6 +165,21 @@ public class VoiceSetupPlugin extends Plugin {
         AppWidgetManager mgr = AppWidgetManager.getInstance(getContext());
         ret.put("canPin", Build.VERSION.SDK_INT >= 26 && mgr.isRequestPinAppWidgetSupported());
         ret.put("placed", VerseWidget.hasAny(getContext()));
+        ret.put("every", VerseWidget.every(getContext()));
+        call.resolve(ret);
+    }
+
+    /** How often the verse widget shows a new verse: 1, 5, 10, 30 or 60 minutes. */
+    @PluginMethod
+    public void setWidgetEvery(PluginCall call) {
+        Integer m = call.getInt("minutes");
+        if (m == null || !VerseWidget.setEvery(getContext(), m)) {
+            call.reject("minutes must be 1, 5, 10, 30 or 60");
+            return;
+        }
+        VerseWidget.showAll(getContext());
+        JSObject ret = new JSObject();
+        ret.put("every", m);
         call.resolve(ret);
     }
 

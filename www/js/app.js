@@ -3,6 +3,8 @@ import * as S from './store.js';
 import * as TTS from './tts.js';
 import { convertComplete, countVerses } from './convert.js';
 import * as CM from './commentary.js';
+import * as PLAN from './plan.js';
+import * as PIC from './picture.js';
 
 const VERSION = '1.0.0';
 const API = 'https://bible.helloao.org/api';
@@ -20,7 +22,9 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;'
 const P = {
   book: '<path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5z"/><path d="M4 21.5A2.5 2.5 0 0 1 6.5 19H20v3H6.5"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
-  bookmark: '<path d="M6 3h12v18l-6-4-6 4z"/>', notes: '<path d="M4 4h11a3 3 0 0 1 3 3v13H7a3 3 0 0 1-3-3z"/><path d="M8 9h6M8 13h6"/>',
+  bookmark: '<path d="M6 3h12v18l-6-4-6 4z"/>', pen: '<path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13 7 4 4"/>',
+  image: '<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m21 17-5-5-9 8"/>',
+  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>', notes: '<path d="M4 4h11a3 3 0 0 1 3 3v13H7a3 3 0 0 1-3-3z"/><path d="M8 9h6M8 13h6"/>',
   library: '<path d="M4 3v18M9 3v18M14 4l5 16M3 21h18"/>',
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
   left: '<path d="m15 18-6-6 6-6"/>', right: '<path d="m9 18 6-6-6-6"/>', down: '<path d="m6 9 6 6 6-6"/>',
@@ -214,7 +218,12 @@ function renderRead() {
   const marked = new Set(S.bookmarks().filter(x => x.b === b && x.c === c).map(x => String(x.v)));
   let h = `<article class="chapter ${set.redLetters ? 'red' : ''} ${set.verseNumbers ? '' : 'no-nums'}" dir="${esc(st.tr.dir || 'ltr')}" lang="${esc(langTag(st.tr.lang))}" id="chapter">`;
   h += `<h2 class="ch-title"><span class="bk">${esc(bk.name)}</span><span class="no">${c}</span></h2>`;
-  h += `<p class="cm-row"><button class="pill cm-open" id="cmopen">${icon('notes', t('commentary'))}</button></p>`;
+  const pt = planToday();
+  h += `<p class="cm-row"><button class="pill cm-open" id="cmopen">${icon('notes', t('commentary'))}</button>${pt && !pt.done ? ` <button class="pill cm-open" id="planopen">${icon('calendar', t('planToday'))}</button>` : ''}</p>`;
+  const tr2 = st.tr2 && st.tr2 !== st.tr ? st.tr2 : null;
+  const ch2 = tr2 ? (tr2.books.find(x => x.id === b) || { ch: [] }).ch[c - 1] : null;
+  if (tr2) h += `<p class="v2-label">${esc(st.tr.short || st.tr.id)} · <span class="v2-name">${esc(tr2.short || tr2.id)}</span>${ch2 ? '' : ' · ' + esc(t('secondMissing'))}</p>`;
+  const noted = new Set(S.notesFor(b, c).map(x => String(x.v)));
   if (ch.s) h += `<p class="ch-sub">${esc(ch.s)}</p>`;
   const paras = new Set(ch.p || []);
   ch.v.forEach((text, i) => {
@@ -226,7 +235,10 @@ function renderRead() {
     if (marked.has(String(n))) cls.push('bm');
     if (st.speak && st.speak.b === b && st.speak.c === c && st.speak.i === i) cls.push('speaking');
     const pm = paras.has(n) && i > 0 && st.tr.id === 'KJV' ? '<span class="pm" aria-hidden="true">¶</span>' : '';
-    h += `<span class="${cls.join(' ')}" data-i="${i}"><span class="n">${esc(n)}</span>${pm}<span class="tx">${verseHtml(text, i, ch.j && ch.j[n], hl)}</span> </span>`;
+    const nm = noted.has(String(n)) ? `<span class="nmark" data-note="${i}" role="button" tabindex="0" aria-label="${esc(t('myNote'))}">${icon('pen')}</span>` : '';
+    const j2 = ch2 ? verseIdx(ch2, n) : -1;
+    const second = j2 >= 0 ? `<span class="v2" lang="${esc(langTag(tr2.lang))}" dir="${esc(tr2.dir || 'ltr')}">${esc(ch2.v[j2])}</span>` : '';
+    h += `<span class="${cls.join(' ')}" data-i="${i}"><span class="n">${esc(n)}</span>${pm}${nm}<span class="tx">${verseHtml(text, i, ch.j && ch.j[n], hl)}</span>${second} </span>`;
   });
   h += `</article>`;
   const prev = nextPos(b, c, -1), next = nextPos(b, c, 1);
@@ -290,11 +302,14 @@ document.addEventListener('click', e => {
   if (id === 'trpick') return openTrPicker();
   if (id === 'aa') return openQuickText();
   if (id === 'cmopen') return openCommentary(set.pos.b, set.pos.c);
+  if (id === 'planopen') return openPlan();
   if (id === 'prevch' || id === 'nextch') {
     const p = nextPos(set.pos.b, set.pos.c, id === 'prevch' ? -1 : 1);
     if (p) openChapter(p.b, p.c);
     return;
   }
+  const nmk = e.target.closest('.nmark');
+  if (nmk) return openNote(set.pos.b, set.pos.c, +nmk.dataset.note);
   const v = e.target.closest('#chapter .v');
   if (v) {
     const sel = window.getSelection();
@@ -328,6 +343,8 @@ function renderSheet() {
       <button class="btn" data-act="copy">${icon('copy', t('copy'))}</button>
       <button class="btn" data-act="share">${icon('share', t('share'))}</button>
       <button class="btn" data-act="notes">${icon('notes', t('commentary'))}</button>
+      <button class="btn" data-act="mynote">${icon('pen', t('myNote'))}</button>
+      <button class="btn" data-act="picture">${icon('image', t('picture'))}</button>
     </div></div>`;
   requestAnimationFrame(() => el.classList.add('open'));
 }
@@ -353,6 +370,8 @@ async function onSheet(e) {
   else if (act === 'share') { const txt = selectedText(); st.sel.clear(); renderRead(); shareText(txt); }
   else if (act === 'listen') { const i = idx[0]; st.sel.clear(); renderRead(); startSpeaking(b, c, i); }
   else if (act === 'notes') { const n = verseNum(ch, idx[0]); st.sel.clear(); renderRead(); openCommentary(b, c, +n || null); }
+  else if (act === 'mynote') { st.sel.clear(); renderRead(); openNote(b, c, idx[0]); }
+  else if (act === 'picture') { st.sel.clear(); renderRead(); openPicture(b, c, idx); }
 }
 
 // ---------- coloring part of a verse (text selection) ----------
@@ -453,6 +472,183 @@ function openCommentary(b, c, verse = null) {
   load();
 }
 
+// ---------- my notes ----------
+function openNote(b, c, i) {
+  const ch = chapterOf(b, c); if (!ch || i == null || i < 0 || i >= ch.v.length) return;
+  const n = verseNum(ch, i); const cur = S.getNote(b, c, n);
+  const d = document.createElement('dialog');
+  d.id = 'notebox';
+  d.innerHTML = `<h2 style="margin:0 0 8px;font-size:22px">${esc(t('myNote'))} · ${esc(refLabel(b, c, [n]))}</h2>
+    <p class="small" style="margin:0 0 10px">${esc(ch.v[i])}</p>
+    <label class="sr" for="notetext">${esc(t('myNote'))}</label>
+    <textarea id="notetext" rows="6" maxlength="${S.NOTE_MAX}" style="width:100%;font-size:18px" placeholder="${esc(t('notePlaceholder'))}">${esc(cur ? cur.text : '')}</textarea>
+    <div class="btns">${cur ? `<button class="btn small danger" value="delete">${icon('trash', t('delete'))}</button>` : ''}<button class="btn small" value="close">${esc(t('cancel'))}</button><button class="btn small primary" value="save">${icon('check', t('noteSave'))}</button></div>`;
+  document.body.appendChild(d);
+  d.addEventListener('click', async e => {
+    const btn = e.target.closest('button'); if (!btn || btn.classList.contains('dx')) { if (btn) { d.close(); d.remove(); } return; }
+    if (btn.value === 'save') { S.setNote(b, c, n, d.querySelector('textarea').value); toast(t('noteSaved')); }
+    else if (btn.value === 'delete') { d.close(); d.remove(); if (await confirmBox(t('noteDeleteConfirm'), t('delete'))) { S.setNote(b, c, n, ''); render(); } return; }
+    d.close(); d.remove();
+    if (st.view === 'read' || st.view === 'saved') render();
+  });
+  d.addEventListener('cancel', () => d.remove());
+  openDialog(d);
+  setTimeout(() => d.querySelector('textarea')?.focus(), 50);
+}
+
+// ---------- verse picture ----------
+async function openPicture(b, c, idx) {
+  const ch = chapterOf(b, c); if (!ch || !idx.length) return;
+  const text = idx.map(i => ch.v[i]).join(' ');
+  if (text.length > PIC.MAX_CHARS) { toast(t('picTooLong'), 4000); return; }
+  const ref = `${refLabel(b, c, idx.map(i => verseNum(ch, i)))} (${st.tr.short || st.tr.id})`;
+  try { await Promise.all([document.fonts.load('400 60px Literata'), document.fonts.load('700 44px Atkinson')]); } catch {}
+  let style = set.picStyle || 'paper';
+  const d = document.createElement('dialog');
+  d.id = 'picbox';
+  d.innerHTML = `<h2 style="margin:0 0 10px;font-size:22px">${esc(t('picture'))}</h2>
+    <canvas id="piccanvas" style="width:100%;height:auto;border-radius:12px;border:1px solid var(--edge)" role="img" aria-label="${esc(ref)}"></canvas>
+    <div class="seg" role="group" aria-label="${esc(t('picStyle'))}" style="margin-top:10px">${Object.keys(PIC.STYLES).map(k => `<button data-pstyle="${k}" aria-pressed="${k === style}">${esc(t('pic_' + k))}</button>`).join('')}</div>
+    <div class="btns"><button class="btn small" value="close">${esc(t('cancel'))}</button><button class="btn small primary" value="share">${icon('share', t('share'))}</button></div>`;
+  document.body.appendChild(d);
+  const cv = d.querySelector('canvas');
+  const paint = () => PIC.draw(cv, { text, ref, style, serif: getComputedStyle(document.documentElement).getPropertyValue('--serif') || undefined });
+  paint();
+  d.addEventListener('click', async e => {
+    const ps = e.target.closest('[data-pstyle]');
+    if (ps) { style = ps.dataset.pstyle; set.picStyle = style; d.querySelectorAll('[data-pstyle]').forEach(x => x.setAttribute('aria-pressed', x === ps)); paint(); return; }
+    const btn = e.target.closest('button'); if (!btn) return;
+    if (btn.value === 'share') await sharePicture(cv, ref);
+    d.close(); d.remove();
+  });
+  d.addEventListener('cancel', () => d.remove());
+  openDialog(d);
+}
+async function sharePicture(cv, ref) {
+  const name = `light-bible-verse-${Date.now()}.png`;
+  const url = cv.toDataURL('image/png');
+  if (isNative) {
+    const FS = plugin('Filesystem'), Sh = plugin('Share');
+    try {
+      const r = await FS.writeFile({ path: name, data: url.split(',')[1], directory: 'CACHE' });
+      await Sh.share({ title: ref, files: [r.uri] });
+    } catch (e) { if (!(e && /cancel/i.test(e.message || ''))) toast(t('picFailed'), 4000); }
+    return;
+  }
+  try {
+    const blob = await (await fetch(url)).blob();
+    const file = new File([blob], name, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) { await navigator.share({ files: [file], title: ref }); return; }
+  } catch (e) { if (e && e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = url; a.download = name; document.body.appendChild(a); a.click(); a.remove();
+}
+
+// ---------- two Bibles side by side ----------
+async function loadSecond() {
+  const id = set.compare;
+  if (!id || id === st.tr.id) { st.tr2 = null; return; }
+  try { st.tr2 = await loadTranslation(id); } catch { st.tr2 = null; set.compare = ''; }
+}
+function secondSelect(idAttr) {
+  const list = installed().filter(x => x.id !== st.tr.id);
+  return `<select id="${idAttr}"><option value="">${esc(t('secondNone'))}</option>${list.map(x => `<option value="${esc(x.id)}" ${set.compare === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select>`;
+}
+async function chooseSecond(id) { set.compare = id || ''; await loadSecond(); if (st.view === 'read') renderRead(); }
+
+// ---------- daily reading plan ----------
+let kjvBooks = null;
+async function planBooks() {
+  if (!kjvBooks) { const k = await loadTranslation('KJV'); kjvBooks = k.books.map(x => ({ id: x.id, chapters: x.ch.length, name: x.name })); }
+  return kjvBooks;
+}
+function planState() { const p = PLAN.clean(S.plan()); return p; }
+function planToday() {
+  const p = planState(); if (!p || !kjvBooks) return null;
+  const def = PLAN.PLANS.find(x => x.id === p.id); const day = PLAN.dayIndex(p.start);
+  if (day < 0 || day >= def.days) return null;
+  return { day, done: p.done.includes(day) };
+}
+function bookName(id) { return bookOf(id)?.name || (kjvBooks || []).find(x => x.id === id)?.name || id; }
+function chaptersLabel(list) {
+  const groups = [];
+  for (const [b, c] of list) { const g = groups[groups.length - 1]; if (g && g.b === b && g.z === c - 1) g.z = c; else groups.push({ b, a: c, z: c }); }
+  return groups.map(g => `${bookName(g.b)} ${g.a}${g.z !== g.a ? '–' + g.z : ''}`).join(', ');
+}
+async function openPlan() {
+  const books = await planBooks();
+  const draw = () => {
+    const p = planState();
+    if (!p) {
+      return `<p style="font-size:18px">${esc(t('planIntro'))}</p>
+        <div class="list">${PLAN.PLANS.map(x => `<div class="item"><div class="info"><div class="nm">${esc(t('plan_' + x.id))}</div><div class="sub">${esc(t('plan_' + x.id + '_sub'))}</div></div>
+          <div class="acts2"><button class="btn small primary" data-plstart="${x.id}">${esc(t('planStart'))}</button></div></div>`).join('')}</div>`;
+    }
+    const def = PLAN.PLANS.find(x => x.id === p.id); const day = PLAN.dayIndex(p.start);
+    const pct = Math.round(p.done.length / def.days * 100);
+    let h = `<p class="section-h">${esc(t('plan_' + p.id))}</p>
+      <p style="font-size:18px;margin:4px 0">${esc(t('planProgress', p.done.length, def.days))}</p>
+      <div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${pct}"><i style="width:${pct}%"></i></div>`;
+    if (day >= def.days && p.done.length >= def.days) h += `<p class="cm-note">${esc(t('planFinished'))}</p>`;
+    const dayBox = (d, title) => {
+      const chs = PLAN.dayChapters(def, books, d); const done = p.done.includes(d);
+      return `<div class="item"><div class="ref"><span>${esc(title)}</span></div>
+        <div class="plan-chs">${chs.map(([b, c]) => `<button class="btn small" data-plgo="${esc(b)}|${c}">${esc(bookName(b))} ${c}</button>`).join('')}</div>
+        <div class="acts2"><button class="btn small ${done ? '' : 'primary'}" data-pldone="${d}" aria-pressed="${done}">${icon('check', done ? t('planReadDone') : t('planMarkRead'))}</button></div></div>`;
+    };
+    if (day >= 0 && day < def.days) h += `<div class="list">${dayBox(day, t('planDay', day + 1, def.days))}</div>`;
+    else if (day < 0) h += `<p class="small">${esc(t('planNotYet'))}</p>`;
+    const missed = []; for (let d = 0; d < Math.min(day, def.days); d++) if (!p.done.includes(d)) missed.push(d);
+    if (missed.length) h += `<p class="section-h">${esc(t('planBehind', missed.length))}</p><div class="list">${missed.slice(0, 3).map(d => dayBox(d, t('planDay', d + 1, def.days))).join('')}</div>`;
+    if (isNative) h += `<p class="section-h">${esc(t('planReminder'))}</p>
+      <div class="set"><div class="row"><label for="pltime">${esc(t('planReminderAt'))}</label><input type="time" id="pltime" value="${esc(p.remind || '07:00')}" style="font-size:20px">
+      <label class="switch"><input type="checkbox" id="plremind" ${p.remind ? 'checked' : ''} aria-label="${esc(t('planReminder'))}"><span></span></label></div>
+      <p class="small" style="margin:0 0 8px">${esc(t('planReminderNote'))}</p></div>`;
+    h += `<div style="margin-top:18px"><button class="btn danger" data-plstop>${icon('trash', t('planStop'))}</button></div>`;
+    return h;
+  };
+  const ov = overlay(t('planTitle'), draw(), async e => {
+    const st0 = e.target.closest('[data-plstart]');
+    if (st0) { S.setPlan({ id: st0.dataset.plstart, start: PLAN.todayISO(), done: [], remind: null }); $('#ovbody').innerHTML = draw(); return; }
+    const go = e.target.closest('[data-plgo]');
+    if (go) { const [b, c] = go.dataset.plgo.split('|'); if (!bookOf(b)) { toast(t('secondMissing'), 3000); return; } closeLayer(); openChapter(b, +c); return; }
+    const dn = e.target.closest('[data-pldone]');
+    if (dn) { const p = planState(); const d = +dn.dataset.pldone; p.done = p.done.includes(d) ? p.done.filter(x => x !== d) : [...p.done, d]; S.setPlan(p); $('#ovbody').innerHTML = draw(); scheduleReminders(); return; }
+    if (e.target.closest('[data-plstop]')) {
+      if (!(await confirmBox(t('planStopConfirm'), t('planStop')))) return;
+      S.setPlan(null); await scheduleReminders(); $('#ovbody').innerHTML = draw();
+    }
+  });
+  ov.addEventListener('change', async e => {
+    if (e.target.id !== 'plremind' && e.target.id !== 'pltime') return;
+    const p = planState(); if (!p) return;
+    const on = ov.querySelector('#plremind').checked, time = ov.querySelector('#pltime').value;
+    if (on && /^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
+      const LN = plugin('LocalNotifications');
+      try { const r = await LN.requestPermissions(); if (r.display !== 'granted') { toast(t('planNoPermission'), 6000); ov.querySelector('#plremind').checked = false; return; } } catch {}
+      p.remind = time;
+    } else p.remind = null;
+    S.setPlan(p); await scheduleReminders();
+    if (p.remind) toast(t('planReminderSet', p.remind), 4000);
+  });
+}
+// Reminders for the next 30 days, each naming that day's chapters. Made again whenever the app opens.
+const REMIND_IDS = Array.from({ length: 30 }, (_, k) => 7001 + k);
+async function scheduleReminders() {
+  const LN = isNative && plugin('LocalNotifications'); if (!LN || !LN.schedule) return;
+  try { await LN.cancel({ notifications: REMIND_IDS.map(id => ({ id })) }); } catch {}
+  const p = planState(); if (!p || !p.remind) return;
+  try { const perm = await LN.checkPermissions(); if (perm.display !== 'granted') return; } catch { return; }
+  const books = await planBooks(); const def = PLAN.PLANS.find(x => x.id === p.id);
+  const [hh, mm] = p.remind.split(':').map(Number); const now = new Date(); const list = [];
+  for (let k = 0; k < 30; k++) {
+    const at = new Date(now.getFullYear(), now.getMonth(), now.getDate() + k, hh, mm);
+    if (at <= now) continue;
+    const day = PLAN.dayIndex(p.start, at); if (day < 0 || day >= def.days || p.done.includes(day)) continue;
+    list.push({ id: REMIND_IDS[k], title: t('planReminderTitle'), body: t('planReminderBody', day + 1, chaptersLabel(PLAN.dayChapters(def, books, day))), schedule: { at, allowWhileIdle: true }, extra: { plan: 1 } });
+  }
+  if (list.length) try { await LN.schedule({ notifications: list }); } catch {}
+}
+
 // ---------- pickers ----------
 function closeLayer() { $('#layer').innerHTML = ''; document.body.style.overflow = ''; }
 function overlay(title, bodyHtml, onClick) {
@@ -508,6 +704,7 @@ function openTrPicker() {
 async function switchTo(id) {
   stopSpeaking(false);
   await useTranslation(id);
+  await loadSecond();
   st.sel.clear(); st.searchRes = null;
   render();
 }
@@ -518,13 +715,15 @@ function openQuickText() {
       <div class="row"><span class="lbl">${esc(t('textSize'))}</span>
         <button class="btn small" data-sz="-2" aria-label="smaller">A−</button><span class="val">${set.size}</span><button class="btn small" data-sz="2" aria-label="bigger">A+</button></div>
       <div class="row"><div class="themes">${['light', 'sepia', 'dark'].map(x => `<button class="t-${x}" data-th="${x}" aria-pressed="${set.theme === x}">${esc(t(x))}</button>`).join('')}</div></div>
+      <div class="row"><label for="q_second">${esc(t('secondBible'))}</label>${secondSelect('q_second')}</div>
     </div>`;
-  overlay(t('display'), draw(), e => {
+  const qov = overlay(t('display'), draw(), e => {
     const z = e.target.closest('[data-sz]');
     if (z) { set.size = Math.max(16, Math.min(48, set.size + +z.dataset.sz)); applyReading(); $('#ovbody').innerHTML = draw(); renderRead(); return; }
     const th = e.target.closest('[data-th]');
     if (th) { set.theme = th.dataset.th; applyTheme(); $('#ovbody').innerHTML = draw(); }
   });
+  qov.addEventListener('change', e => { if (e.target.id === 'q_second') chooseSecond(e.target.value); });
 }
 
 // ---------- narrator ----------
@@ -629,6 +828,8 @@ async function speakLoop() {
     const ch2 = chapterOf(sp.b, sp.c);
     let text = ch2.v[sp.i];
     if (sp.i === 0) text = `${bookOf(sp.b).name} ${sp.c}. ${ch2.s ? ch2.s + ' ' : ''}${text}`;
+    sp.lead = text.length - ch2.v[sp.i].length;   // words before the verse itself (book and chapter name)
+    clearWord();
     try {
       await TTS.speak(text, { lang: st.speakLang || voiceLang(), rate: set.rate, voice: chosenVoice() });
     } catch (e) {
@@ -642,6 +843,28 @@ async function speakLoop() {
     if (st.speak === sp && sp.playing) sp.i++;
   }
 }
+// ---------- follow the words ----------
+// Lights up the word being read, using the browser's highlight feature, which leaves the page as it is.
+const canHighlight = !!(window.CSS && CSS.highlights && window.Highlight);
+function clearWord() { if (canHighlight) CSS.highlights.delete('tts-word'); }
+function showWord(start, end) {
+  const sp = st.speak;
+  if (!canHighlight || !set.followWords || !sp || st.view !== 'read' || sp.b !== set.pos.b || sp.c !== set.pos.c) return;
+  const s0 = start - (sp.lead || 0), e0 = end - (sp.lead || 0);
+  if (e0 <= 0) return clearWord();
+  const tx = document.querySelector(`.v[data-i="${sp.i}"] .tx`); if (!tx) return;
+  const walker = document.createTreeWalker(tx, NodeFilter.SHOW_TEXT);
+  let pos = 0, n, range = null, startNode = null, startOff = 0;
+  while ((n = walker.nextNode())) {
+    const len = n.data.length;
+    if (!startNode && s0 < pos + len) { startNode = n; startOff = Math.max(0, s0 - pos); }
+    if (startNode && e0 <= pos + len) { range = document.createRange(); range.setStart(startNode, startOff); range.setEnd(n, Math.max(0, e0 - pos)); break; }
+    pos += len;
+  }
+  if (!range) return;
+  CSS.highlights.set('tts-word', new Highlight(range));
+}
+TTS.onWord(showWord);
 function markSpeaking() {
   document.querySelectorAll('.v.speaking').forEach(x => x.classList.remove('speaking'));
   const sp = st.speak;
@@ -657,13 +880,13 @@ function markSpeaking() {
 }
 function stopSpeaking(redraw = true) {
   if (!st.speak) return;
-  st.speak = null; TTS.stop();
+  st.speak = null; TTS.stop(); clearWord();
   document.querySelectorAll('.v.speaking').forEach(x => x.classList.remove('speaking'));
   if (redraw) renderPlayer();
 }
 async function pauseResume() {
   const sp = st.speak; if (!sp) return;
-  if (sp.playing) { sp.playing = false; await TTS.stop(); renderPlayer(); }
+  if (sp.playing) { sp.playing = false; await TTS.stop(); clearWord(); renderPlayer(); }
   else { sp.playing = true; renderPlayer(); speakLoop(); }
 }
 async function skip(d) {
@@ -784,7 +1007,7 @@ document.addEventListener('click', e => {
 // ---------- saved ----------
 function renderSaved() {
   $('#top').innerHTML = `<h1>${esc(t('saved'))}</h1>`;
-  let h = `<div class="tabs" role="tablist"><button role="tab" data-stab="bm" aria-selected="${st.savedTab === 'bm'}">${esc(t('bookmarks'))}</button><button role="tab" data-stab="hl" aria-selected="${st.savedTab === 'hl'}">${esc(t('highlights'))}</button></div>`;
+  let h = `<div class="tabs" role="tablist"><button role="tab" data-stab="bm" aria-selected="${st.savedTab === 'bm'}">${esc(t('bookmarks'))}</button><button role="tab" data-stab="hl" aria-selected="${st.savedTab === 'hl'}">${esc(t('highlights'))}</button><button role="tab" data-stab="nt" aria-selected="${st.savedTab === 'nt'}">${esc(t('notes'))}</button></div>`;
   if (st.savedTab === 'bm') {
     const mine = S.bookmarks().slice().sort((a, b) => b.at - a.at);
     if (!mine.length) h += `<p class="empty">${esc(t('noBookmarks'))}</p>`;
@@ -794,6 +1017,17 @@ function renderSaved() {
       return `<div class="item"><div class="ref"><span>${esc(bookOf(x.b)?.name || x.b)} ${esc(x.c)}:${esc(x.v)}</span>
         <button class="icon-btn" data-delbm="${esc(x.id)}" aria-label="${esc(t('removeBookmark'))}">${icon('trash')}</button></div>
         ${i >= 0 ? `<button class="open" data-go="${esc(x.b)}|${esc(x.c)}|${i}"><div class="txt">${esc(txt)}</div></button>` : ''}
+        <div class="meta">${new Date(x.at).toLocaleDateString(lang())}</div></div>`;
+    }).join('')}</div>`;
+  } else if (st.savedTab === 'nt') {
+    const mine = S.notes().slice().sort((a, b) => b.at - a.at);
+    if (!mine.length) h += `<p class="empty">${esc(t('noNotes'))}</p>`;
+    h += `<div class="list">${mine.map(x => {
+      const ch = chapterOf(x.b, x.c); const i = ch ? verseIdx(ch, x.v) : -1;
+      return `<div class="item"><div class="ref"><span>${esc(bookOf(x.b)?.name || x.b)} ${esc(x.c)}:${esc(x.v)}</span>
+        ${i >= 0 ? `<button class="icon-btn" data-editnote="${esc(x.b)}|${esc(x.c)}|${i}" aria-label="${esc(t('myNote'))}">${icon('pen')}</button>` : ''}</div>
+        <div class="txt note-txt">${esc(x.text)}</div>
+        ${i >= 0 ? `<button class="open" data-go="${esc(x.b)}|${esc(x.c)}|${i}"><div class="txt">${esc(ch.v[i])}</div></button>` : ''}
         <div class="meta">${new Date(x.at).toLocaleDateString(lang())}</div></div>`;
     }).join('')}</div>`;
   } else {
@@ -815,7 +1049,8 @@ document.addEventListener('click', e => {
   if (st.view !== 'saved') return;
   const tb = e.target.closest('[data-stab]'); if (tb) { st.savedTab = tb.dataset.stab; renderSaved(); return; }
   const db = e.target.closest('[data-delbm]'); if (db) { S.removeBookmark(db.dataset.delbm); renderSaved(); return; }
-  const dh = e.target.closest('[data-delhl]'); if (dh) { S.removeHighlight(dh.dataset.delhl); renderSaved(); }
+  const dh = e.target.closest('[data-delhl]'); if (dh) { S.removeHighlight(dh.dataset.delhl); renderSaved(); return; }
+  const en = e.target.closest('[data-editnote]'); if (en) { const [b, c, i] = en.dataset.editnote.split('|'); openNote(b, +c, +i); }
 });
 
 // ---------- Bibles (installed + downloads) ----------
@@ -958,6 +1193,7 @@ async function renderSettings() {
     <div class="row"><label for="s_sp">${esc(t('lineSpacing'))}</label><span class="val" id="v_sp">${(+set.spacing).toFixed(1)}</span>
       <input type="range" id="s_sp" min="1.3" max="2.4" step="0.1" value="${set.spacing}"></div>
     ${sw('redLetters', t('redLetters'))}${sw('verseNumbers', t('verseNumbers'))}
+    <div class="row"><label for="s_second">${esc(t('secondBible'))}</label>${secondSelect('s_second')}</div>
   </div>
 
   <p class="section-h">${esc(t('narrator'))}</p>
@@ -966,16 +1202,20 @@ async function renderSettings() {
       <div class="vlist" id="vlist" role="radiogroup" aria-labelledby="vlist-h"><p class="small">${esc(t('voiceChecking'))}</p></div></div>
     <div class="row"><label for="s_rate">${esc(t('speed'))}</label><span class="val" id="v_rate">${(+set.rate).toFixed(2)}×</span>
       <input type="range" id="s_rate" min="0.5" max="1.5" step="0.05" value="${set.rate}"></div>
-    ${sw('autoNext', t('autoNext'))}
+    ${sw('autoNext', t('autoNext'))}${sw('followWords', t('followWords'))}
     <div class="row"><span class="small" id="vstat" role="status">${esc(t('voiceChecking'))}</span></div>
     <div class="row" style="gap:8px;flex-wrap:wrap"><button class="btn" id="testv">${icon('speaker', t('testVoice'))}</button>
       <button class="btn" id="getv">${icon('download', t('getVoices'))}</button>
       ${TTS.platform === 'android' ? `<button class="btn" id="enginev">${icon('speaker', t('voiceEngine'))}</button>` : ''}</div>
   </div>
 
+  <p class="section-h">${esc(t('planTitle'))}</p>
+  <div class="set"><div class="row"><button class="btn" id="planbtn">${icon('calendar', t('planOpen'))}</button></div></div>
+
   <p class="section-h">${esc(t('widgetTitle'))}</p>
   <div class="set">
     <div class="row"><p class="small" style="margin:0">${esc(t('widgetText'))}</p></div>
+    ${TTS.platform === 'android' ? `<div class="row"><label for="s_wevery">${esc(t('widgetEvery'))}</label><select id="s_wevery">${[1, 5, 10, 30, 60].map(m => `<option value="${m}">${esc(m === 60 ? t('every1h') : t('everyMin', m))}</option>`).join('')}</select></div>` : ''}
     <div class="row" id="wrow">${TTS.platform === 'android' ? `<button class="btn primary" id="addwidget">${icon('plus', t('addWidget'))}</button>` : `<p class="small" style="margin:0">${esc(t('widgetAndroidOnly'))}</p>`}</div>
   </div>
 
@@ -987,7 +1227,7 @@ async function renderSettings() {
 
   <p class="section-h">${esc(t('about'))}</p>
   <div class="set" style="padding:12px 16px">
-    <p style="margin:0 0 8px"><b>Liwanag Bible</b> · ${esc(t('version'))} <span id="appver">${VERSION}</span></p>
+    <p style="margin:0 0 8px"><b>Light Bible</b> · ${esc(t('version'))} <span id="appver">${VERSION}</span></p>
     <p style="margin:0 0 12px"><button class="btn small" id="checkupd">${icon('download', t('checkUpd'))}</button></p>
     <p class="small" style="margin:0 0 8px">${esc(t('privacy'))}</p>
     <p class="small" style="margin:0 0 4px"><b>${esc(t('licenses'))}</b></p>
@@ -1010,7 +1250,10 @@ async function renderSettings() {
   });
   // voices for the language of the Bible being read
   drawVoiceList(vlang);
-  if (TTS.platform === 'android') TTS.widgetStatus().then(w => { const r = $('#wrow'); if (r && w && w.placed) r.insertAdjacentHTML('beforeend', `<p class="small" style="margin:0">${esc(t('widgetPlaced'))}</p>`); });
+  if (TTS.platform === 'android') TTS.widgetStatus().then(w => {
+    const r = $('#wrow'); if (r && w && w.placed) r.insertAdjacentHTML('beforeend', `<p class="small" style="margin:0">${esc(t('widgetPlaced'))}</p>`);
+    const sel = $('#s_wevery'); if (sel && w && w.every) sel.value = String(w.every);
+  });
 }
 document.addEventListener('input', e => {
   if (st.view !== 'settings') return;
@@ -1023,6 +1266,8 @@ document.addEventListener('change', e => {
   if (st.view !== 'settings') return;
   const el = e.target;
   if (el.id === 's_lang') { set.lang = el.value; setLang(el.value); render(); }
+  else if (el.id === 's_second') chooseSecond(el.value);
+  else if (el.id === 's_wevery') TTS.setWidgetEvery(+el.value).then(ok => toast(ok ? t('widgetEverySet') : t('voiceOpenSettings'), 3000));
   else if (el.dataset.bool) set[el.dataset.bool] = el.checked;
 });
 document.addEventListener('click', async e => {
@@ -1036,6 +1281,7 @@ document.addEventListener('click', async e => {
   const vt = e.target.closest('[data-try]');
   if (vt) { tryVoice(vt.dataset.try); return; }
   const id = e.target.closest('button')?.id;
+  if (id === 'planbtn') { openPlan(); return; }
   if (id === 'checkupd') { toast(t('updChecking'), 2000); checkForUpdate(true); return; }
   if (id === 'enginev') { if (!(await TTS.openEngineSettings())) toast(t('voiceOpenSettings'), 6000); return; }
   if (id === 'addwidget') {
@@ -1075,7 +1321,7 @@ document.addEventListener('click', async e => {
 // Saves bookmarks and highlights as a file the person can keep or send to a new phone.
 async function saveBackupFile() {
   const data = S.exportBackup();
-  const name = `liwanag-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  const name = `light-bible-backup-${new Date().toISOString().slice(0, 10)}.json`;
   if (isNative) {
     const FS = plugin('Filesystem'), Sh = plugin('Share');
     try {
@@ -1216,7 +1462,11 @@ async function start() {
   applyTheme(); applyReading();
   try { await useTranslation(set.tr || 'KJV'); }
   catch (e) { $('#view').innerHTML = `<p class="empty">${esc(t('downloadFailed'))}</p>`; return; }
+  try { await planBooks(); } catch {}
+  await loadSecond();
   render();
+  scheduleReminders();
+  if (isNative) { const LN = plugin('LocalNotifications'); try { LN && LN.addListener && LN.addListener('localNotificationActionPerformed', a => { if (a && a.notification && a.notification.extra && a.notification.extra.plan) openPlan(); }); } catch {} }
   if (isNative) { const A = plugin('App'); if (A && A.getLaunchUrl) A.getLaunchUrl().then(r => r && r.url && openFromLink(r.url)).catch(() => {}); }
   checkForUpdate();
   const sp = isNative && plugin('SplashScreen'); if (sp) try { sp.hide(); } catch {}

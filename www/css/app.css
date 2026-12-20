@@ -9,7 +9,7 @@
 
 :root {
   --paper: #fbf8f1; --paper-2: #f3ede0; --card: #ffffff; --ink: #1b1a17; --ink-2: #4a463e; --muted: #6f685c;
-  --line: #e2d9c6; --accent: #7a1f2b; --accent-ink: #ffffff; --gold: #9a6f1c; --jesus: #a3141f; --focus: #1d4ed8; --edge: #8a7f6c;
+  --word-hl: #f7d55c; --line: #e2d9c6; --accent: #7a1f2b; --accent-ink: #ffffff; --gold: #9a6f1c; --jesus: #a3141f; --focus: #1d4ed8; --edge: #8a7f6c;
   --verse-sel: rgba(122, 31, 43, .10); --speaking: rgba(184, 137, 43, .22);
   --hl-yellow: #ffe680; --hl-green: #b8ecb0; --hl-blue: #b5dcff; --hl-pink: #ffc3dc; --hl-orange: #ffcf9e;
   --ui: 'Atkinson', system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
@@ -26,7 +26,7 @@
 }
 [data-theme="dark"] {
   --paper: #121212; --paper-2: #1c1b19; --card: #1f1e1c; --ink: #f1ece2; --ink-2: #d6cfc2; --muted: #a9a094;
-  --line: #34312c; --accent: #e8a0a8; --accent-ink: #1a0b0d; --gold: #e2bb68; --jesus: #ff8a8a; --focus: #8ab4ff; --edge: #7d756a;
+  --word-hl: #6b5300; --line: #34312c; --accent: #e8a0a8; --accent-ink: #1a0b0d; --gold: #e2bb68; --jesus: #ff8a8a; --focus: #8ab4ff; --edge: #7d756a;
   --verse-sel: rgba(232, 160, 168, .14); --speaking: rgba(226, 187, 104, .22);
   --hl-yellow: #6b5a12; --hl-green: #2c5a2a; --hl-blue: #1f4a70; --hl-pink: #6a2a48; --hl-orange: #6e4218;
   color-scheme: dark;
@@ -291,3 +291,18 @@ dialog .btns { display: flex; gap: 8px; justify-content: flex-end; margin-top: 1
 html { -webkit-tap-highlight-color: transparent; }
 button, .v { touch-action: manipulation; }
 .chapter { contain: layout style; }
+
+/* the word being read aloud */
+::highlight(tts-word) { background-color: var(--word-hl); color: var(--ink); }
+
+/* second Bible under each verse */
+.v2-label { text-align: center; font-family: var(--ui); font-size: 15px; color: var(--muted); margin: 0 0 8px; }
+.v2-label .v2-name { color: var(--accent); font-weight: 700; }
+.v2 { display: block; margin: .25em 0 .5em; padding-left: .7em; border-left: 3px solid var(--edge); color: var(--ink-2); font-size: .9em; }
+/* my note mark */
+.nmark { display: inline-flex; vertical-align: middle; align-items: center; justify-content: center; width: 1.4em; height: 1.4em; margin-right: .25em;
+  border-radius: 50%; color: var(--accent); background: var(--paper-2); cursor: pointer; }
+.nmark .i { width: .9em; height: .9em; }
+.note-txt { white-space: pre-wrap; background: var(--paper-2); border-radius: 10px; padding: 8px 10px; margin: 6px 0; }
+/* reading plan */
+.plan-chs { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }

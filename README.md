@@ -1,4 +1,4 @@
-# Liwanag Bible
+# Light Bible
 
 A free Bible app for Android and iPhone (Capacitor 9). The whole app is plain HTML, CSS and JavaScript in `www/`.
 
