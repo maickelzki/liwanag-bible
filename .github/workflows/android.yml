@@ -21,6 +21,7 @@ jobs:
       - run: npm ci
       - run: node tools/verify-kjv.mjs www/data/kjv.json
       - run: node tools/make-widget-verses.mjs
+      - run: node tools/check-sw.mjs
       - name: Check the downloadable voices' text reader on every KJV verse
         run: |
           mkdir -p /tmp/phc && node tools/voice/kjv-verses.mjs www/data/kjv.json /tmp/phc/verses.txt
@@ -44,7 +45,7 @@ jobs:
           gh release create "test-build-$N" "liwanag-bible-test-build-$N.apk" \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "Test build $N (for testing only, not for the stores)" \
-            --notes "Test APK signed with the test-only key. Tap the .apk file below to download and install it. Not a store release."
+            --notes "Android phone: tap the .apk file below to download and install it (signed with the test-only key). Windows PC: download the -windows-setup.exe file, which is added a few minutes later, and open it. Not a store release."
       - name: Signed AAB for Google Play
         env:
           KS: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -64,3 +65,35 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: ${{ hashFiles('android/app/build/outputs/bundle/release/*.aab') != '' }}
         with: { name: liwanag-bible-play-aab, path: android/app/build/outputs/bundle/release/*.aab }
+
+  # Light Bible for Windows: the same app (www) in a desktop window, built with Tauri 2.
+  # Its installer goes on the same Releases page as the phone's test APK.
+  windows:
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - run: rustup update stable && rustup default stable
+      - run: npm ci
+      - name: Windows installer
+        env:
+          N: ${{ github.run_number }}
+        run: |
+          echo "{\"version\": \"1.0.$N\"}" > src-tauri/ci-version.json
+          npx tauri build --config src-tauri/ci-version.json
+          cp src-tauri/target/release/bundle/nsis/*-setup.exe "light-bible-test-build-$N-windows-setup.exe"
+      - uses: actions/upload-artifact@v4
+        with: { name: light-bible-windows-setup, path: "light-bible-test-build-*-windows-setup.exe" }
+      - name: Put the Windows installer on the Releases page
+        if: ${{ github.ref_name == github.event.repository.default_branch }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          N: ${{ github.run_number }}
+        run: gh release upload "test-build-$N" "light-bible-test-build-$N-windows-setup.exe" --repo "$GITHUB_REPOSITORY" --clobber

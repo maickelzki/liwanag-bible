@@ -13,6 +13,23 @@ const NT = new Set(['MAT', 'MRK', 'LUK', 'JHN', 'ACT', 'ROM', '1CO', '2CO', 'GAL
 const cap = window.Capacitor;
 const isNative = !!(cap && cap.isNativePlatform && cap.isNativePlatform());
 const plugin = name => { try { return cap && (cap.Plugins[name] || (cap.registerPlugin && cap.registerPlugin(name))); } catch { return null; } };
+// The Windows app (Tauri) runs this same code in a desktop window.
+const tauri = window.__TAURI__ && window.__TAURI__.core ? window.__TAURI__.core : null;
+const TEST_BUILDS_PAGE = 'https://github.com/maickelzki/liwanag-bible/releases';
+async function openInBrowser(url) {
+  if (!/^https:\/\//.test(url)) return false;
+  if (tauri) { try { await tauri.invoke('plugin:opener|open_url', { url }); return true; } catch { return false; } }
+  return !!window.open(url, '_blank', 'noopener');
+}
+// In the Windows app, web links open in the person's own browser.
+if (tauri) document.addEventListener('click', e => {
+  const a = e.target.closest && e.target.closest('a[href^="https://"]');
+  if (a) { e.preventDefault(); openInBrowser(a.href); }
+});
+// On the web, keep the app on the device so it opens without internet (not inside the Windows or phone app).
+if (!isNative && !tauri && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost') && !/claude|claudeusercontent|anthropic/i.test(location.hostname)) {
+  addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
 
 const set = S.settings;
 const $ = (sel, el = document) => el.querySelector(sel);
@@ -772,7 +789,7 @@ async function drawVoiceList(tag) {
       <span class="dot" aria-hidden="true"></span><span class="vtxt"><span class="vname">${esc(label)}</span>${sub ? `<span class="vsub">${esc(sub)}</span>` : ''}</span></button>
       <button class="btn small vplay" data-try="${esc(id)}" aria-label="${esc(t('tryVoice', label))}">${icon('play')}</button></div>`;
   let n = 0;
-  box.innerHTML = row('', t('defaultVoice'), '') + vs.map(v => row(v.id, voiceLabel(v, v.light ? 0 : ++n), voiceDetails(v))).join('')
+  box.innerHTML = row('', isNative ? t('defaultVoice') : t('defaultVoicePc'), '') + vs.map(v => row(v.id, voiceLabel(v, v.light ? 0 : ++n), voiceDetails(v))).join('')
     + (vs.length ? '' : `<p class="small">${esc(t('noVoicesYet', voiceLangName(tag)))}</p>`);
 }
 // ---------- downloadable English voices (Android) ----------
@@ -1301,6 +1318,7 @@ async function renderSettings() {
   $('#view').innerHTML = h;
   // the installed app's real version number
   if (isNative) { const A = plugin('App'); if (A && A.getInfo) A.getInfo().then(i => { const el = $('#appver'); if (el && i && i.version) el.textContent = i.version; }).catch(() => {}); }
+  if (tauri) tauri.invoke('plugin:app|version').then(v => { const el = $('#appver'); if (el && v) el.textContent = v; }).catch(() => {});
   // is there a voice for this Bible's language?
   TTS.check(voiceLang()).then(r => {
     const el = $('#vstat'); if (!el) return;
@@ -1480,6 +1498,13 @@ async function newerTestBuild() {
   return best > mine ? best : null;
 }
 async function checkForUpdate(manual = false) {
+  if (tauri) {
+    // The Windows test builds are on the same private Releases page as the phone ones.
+    if (!manual) return;
+    let v = ''; try { v = String(await tauri.invoke('plugin:app|version')).split('.').pop(); } catch {}
+    toast(t('updTestPrivate', v), 7000); setTimeout(() => openInBrowser(TEST_BUILDS_PAGE), 1500);
+    return;
+  }
   const U = isNative && plugin('AppUpdate');
   if (!U || !U.getAppUpdateInfo) { if (manual) toast(t('updStoreOnly'), 6000); return; }
   if (!manual && Date.now() - (set.updateChecked || 0) < UPDATE_EVERY) return;

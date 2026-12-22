@@ -1,0 +1,39 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Light Bible",
+  "version": "1.0.0",
+  "identifier": "com.liwanagbible.app",
+  "build": {
+    "frontendDist": "../www"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Light Bible",
+        "width": 1100,
+        "height": 820,
+        "minWidth": 380,
+        "minHeight": 500,
+        "center": true
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "publisher": "Light Bible",
+    "shortDescription": "A free, easy-to-read Bible",
+    "longDescription": "A free Bible with large letters, a voice narrator, bookmarks, highlights, notes and reading plans. The King James Version is built in; more Bibles can be downloaded.",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"],
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  }
+}
